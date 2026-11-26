@@ -1,0 +1,193 @@
+import copy
+import http.client
+import json
+import threading
+import time
+
+import pytest
+
+from offerbound import config, db, normalize, paths, pipeline, tailor
+from offerbound.web import server
+
+
+class Resp:
+    def __init__(self, r):
+        self.status = r.status
+        self.headers = r.headers
+        self.body = r.read().decode()
+
+
+def get(srv, path, headers=None):
+    base, port, _ = srv
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **(headers or {})})
+    return Resp(c.getresponse())
+
+
+def post(srv, path, payload, token=None):
+    base, port, _ = srv
+    headers = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+    if token:
+        headers["X-OB-Token"] = token
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("POST", path, body=json.dumps(payload), headers=headers)
+    return Resp(c.getresponse())
+
+
+@pytest.fixture
+def cfg():
+    c = copy.deepcopy(config.DEFAULTS)
+    c["onboarding"]["done_steps"] = list(range(1, config.ONBOARDING_STEPS + 1))
+    c["llm"]["default"]["api_key"] = "sk-secret-abcd"
+    config.save(c)
+    return c
+
+
+@pytest.fixture
+def httpd(cfg):
+    s = server.make_server(0)
+    t = threading.Thread(target=s.serve_forever, daemon=True)
+    t.start()
+    yield s
+    s.shutdown()
+    s.conn.close()
+
+
+@pytest.fixture
+def srv(httpd):
+    port = httpd.server_address[1]
+    return f"http://127.0.0.1:{port}", port, server.TOKEN
+
+
+@pytest.fixture
+def conn(httpd):
+    return httpd.conn
+
+
+def _seed(conn, company="Acme Corp", title="Backend Engineer", source="remotive", **kw):
+    job = normalize.Job(fingerprint=normalize.make_fingerprint(company, title), source=source, company=company,
+                        title=title, location="Berlin", url="https://acme.example/jobs/1", **kw)
+    return db.upsert_job(conn, job)[0]
+
+
+@pytest.fixture
+def ranked_job(conn):
+    jid = _seed(conn)
+    db.set_rank(conn, jid, 85, "Strong Go match", "remote", "likely", "Visa support mentioned")
+    return jid
+
+
+def test_bad_host_403(srv):
+    assert get(srv, "/", headers={"Host": "evil.com"}).status == 403
+
+
+def test_post_without_token_403(srv):
+    assert post(srv, "/api/status", {"id": 1, "status": "applied"}).status == 403
+
+
+def test_post_with_token_sets_status(srv, conn, ranked_job):
+    r = post(srv, "/api/status", {"id": ranked_job, "status": "applied"}, token=srv[2])
+    assert r.status == 200 and json.loads(r.body)["ok"] is True
+    assert db.get_job(conn, ranked_job)["status"] == "applied"
+
+
+def test_out_traversal_rejected(srv):
+    assert get(srv, "/out/../config.json").status in (400, 404)
+    assert get(srv, "/out/%2e%2e/config.json").status in (400, 404)
+
+
+def test_digest_shows_attribution(srv, ranked_job):
+    body = get(srv, "/").body
+    assert "via Remotive" in body
+    assert "Acme Corp" in body
+    assert server.TOKEN in body
+
+
+def test_api_key_never_in_html(srv):
+    body = get(srv, "/settings").body
+    assert "sk-secret" not in body
+    assert "abcd" in body
+
+
+def test_redirects_to_onboarding_when_incomplete(srv, cfg):
+    cfg["onboarding"]["done_steps"] = [1, 2]
+    config.save(cfg)
+    r = get(srv, "/")
+    assert r.status == 302 and r.headers["Location"] == "/onboarding/3"
+
+
+def test_unknown_route_404(srv):
+    assert get(srv, "/nope").status == 404
+
+
+def test_job_page_and_note(srv, ranked_job):
+    r = post(srv, "/api/note", {"id": ranked_job, "text": "<b>called</b>"}, token=srv[2])
+    assert r.status == 200
+    body = get(srv, f"/job/{ranked_job}").body
+    assert "&lt;b&gt;called&lt;/b&gt;" in body and "<b>called</b>" not in body
+
+
+def test_applied_page(srv, conn, ranked_job):
+    db.set_status(conn, ranked_job, "applied")
+    assert "Acme Corp" in get(srv, "/applied").body
+    assert "Acme Corp" not in get(srv, "/").body
+
+
+def test_out_serves_file(srv):
+    p = paths.file("out", "1", "qa.html")
+    p.parent.mkdir(parents=True)
+    p.write_text("<p>hi</p>")
+    r = get(srv, "/out/1/qa.html")
+    assert r.status == 200 and r.body == "<p>hi</p>" and r.headers["Content-Type"].startswith("text/html")
+
+
+def test_static_css(srv):
+    assert get(srv, "/static/style.css").status == 200
+    assert get(srv, "/static/../server.py").status in (400, 404)
+
+
+def _poll(srv, task):
+    for _ in range(50):
+        rec = json.loads(get(srv, f"/api/task/{task}").body)
+        if rec["state"] in ("done", "error"):
+            return rec
+        time.sleep(0.02)
+    raise AssertionError("task never finished")
+
+
+def test_fetch_queued(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: pipeline.FetchResult(fetched=3, inserted=2))
+    r = post(srv, "/api/fetch", {}, token=srv[2])
+    assert r.status == 200
+    body = json.loads(r.body)
+    assert body["queued"] is True
+    rec = _poll(srv, body["task"])
+    assert rec["state"] == "done" and rec["result"]["inserted"] == 2
+
+
+def test_tailor_queued_paths_become_urls(srv, ranked_job, monkeypatch):
+    def fake(conn, cfg, job_id):
+        folder = paths.file("out", f"{job_id}-acme")
+        folder.mkdir(parents=True)
+        (folder / "cv.pdf").write_bytes(b"%PDF")
+        return {"cv": folder / "cv.pdf", "cover": folder / "cover.pdf", "violations": [], "format": "pdf"}
+
+    monkeypatch.setattr(tailor, "tailor", fake)
+    body = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    rec = _poll(srv, body["task"])
+    assert rec["state"] == "done" and rec["result"]["cv"] == f"/out/{ranked_job}-acme/cv.pdf"
+
+
+def test_task_error_no_traceback(srv, ranked_job, monkeypatch):
+    def boom(conn, cfg, job_id):
+        raise ValueError("Upload your CV first")
+
+    monkeypatch.setattr(tailor, "tailor", boom)
+    body = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    rec = _poll(srv, body["task"])
+    assert rec["state"] == "error" and rec["error"] == "Upload your CV first"
+
+
+def test_api_bad_status_json_error(srv, ranked_job):
+    r = post(srv, "/api/status", {"id": ranked_job, "status": "bogus"}, token=srv[2])
+    assert r.status == 400 and json.loads(r.body)["error"]
