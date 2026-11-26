@@ -232,3 +232,46 @@ def test_step2_daily_fetch_time(srv):
         assert r.status == 200 and "Daily fetch time must be HH:MM" in r.body
     assert config.load()["schedule"]["daily_fetch"] == "08:30"
     assert 'name="daily_fetch"' in get(srv, "/onboarding/2").body
+
+
+def test_onboarding_ux_focused_mode_presets_and_notices(srv, cfg, monkeypatch):
+    # Incomplete setup hides main 5-tab nav so users stay focused on wizard
+    r1 = get(srv, "/onboarding/1")
+    assert 'href="/applied"' not in r1.body
+    assert 'autocomplete="name"' in r1.body and 'autocomplete="email"' in r1.body
+    assert 'type="tel"' in r1.body
+
+    # PDF upload preview uses .notice-ok (not red .error) while still not marking step done
+    monkeypatch.setattr(onboarding, "_pdf_text", lambda data: "Extracted CV body")
+    up = post_multipart(srv, "/onboarding/1", {"name": "Ada"}, {"cv_file": ("cv.pdf", b"%PDF-1.4")})
+    assert 'class="notice-ok"' in up.body and 'class="error"' not in up.body
+    assert _done() == []
+
+    # Step 3 offers 1-click LLM presets for general users
+    r3 = get(srv, "/onboarding/3")
+    for preset in ("OpenAI", "OpenRouter", "Gemini", "Ollama"):
+        assert preset in r3.body
+    assert "data-preset-url=" in r3.body
+
+    # Step 4 wraps per-feature fields in collapsible advanced disclosure
+    r4 = get(srv, "/onboarding/4")
+    assert "advanced-overrides" in r4.body and "<details" in r4.body
+
+    # Step 6 test success renders .notice-ok, test failure renders .error
+    class T:
+        @staticmethod
+        def send_test(token, chat_id):
+            return (chat_id == "ok", "delivered" if chat_id == "ok" else "bad chat")
+
+    monkeypatch.setattr(onboarding, "telegram", T)
+    ok_res = post_form(srv, "/onboarding/6", {"action": "test", "bot_token": "t", "chat_id": "ok"})
+    assert 'class="notice-ok"' in ok_res.body and 'class="error"' not in ok_res.body
+    err_res = post_form(srv, "/onboarding/6", {"action": "test", "bot_token": "t", "chat_id": "bad"})
+    assert 'class="error"' in err_res.body
+
+    # Completed setup visiting /onboarding/3 shows Back to Settings and main nav
+    cfg["onboarding"]["done_steps"] = list(range(1, 9))
+    config.save(cfg)
+    edit3 = get(srv, "/onboarding/3")
+    assert "/settings" in edit3.body and 'href="/applied"' in edit3.body
+

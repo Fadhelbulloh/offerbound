@@ -24,7 +24,12 @@ function poll(id,b){fetch('/api/task/'+id).then(function(r){return r.json()}).th
 if(t.state==='done'){b.textContent='done';location.reload()}
 else if(t.state==='error'){b.textContent='failed: '+t.error}
 else setTimeout(function(){poll(id,b)},1000)})}
-document.addEventListener('click',function(e){var b=e.target.closest('button[data-api]');if(!b)return;
+document.addEventListener('click',function(e){
+var p=e.target.closest('button[data-preset-url]');
+if(p){var f=p.closest('form');if(!f)return;
+var u=f.querySelector('input[name="base_url"]'),m=f.querySelector('input[name="model"]'),k=f.querySelector('input[name="api_key"]');
+if(u)u.value=p.dataset.presetUrl;if(m)m.value=p.dataset.presetModel||'';if(k&&p.dataset.presetKey&&!k.value)k.value=p.dataset.presetKey;return}
+var b=e.target.closest('button[data-api]');if(!b)return;
 call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b)});
 document.addEventListener('change',function(e){var c=e.target.closest('input[data-api]');if(!c)return;
 var body=JSON.parse(c.dataset.body||'{}');body.enabled=c.checked;call(c.dataset.api,body,c)});
@@ -68,17 +73,26 @@ def source_label(source, cfg=None):
     return source or "Unknown"
 
 
-def layout(title, body, token, current="", sub=""):
-    nav = "".join(f"<strong>{n}</strong>" if n == current else f'<a href="{h}">{n}</a>' for n, h in _NAV)
+def layout(title, body, token, current="", sub="", onboarding_mode=False):
+    if onboarding_mode:
+        nav_html = '<div class="meta">Guided setup</div>'
+    else:
+        items = "".join(
+            f'<a href="{h}" aria-current="page">{n}</a>' if n == current else f'<a href="{h}">{n}</a>'
+            for n, h in _NAV
+        )
+        nav_html = f'<nav aria-label="Primary">{items}</nav>'
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="theme-color" content="#1a1e1d">'
         f'<meta name="ob-token" content="{_a(token)}"><title>offerbound {_e(title)}</title>'
         '<link rel="stylesheet" href="/static/style.css"></head><body>'
         '<a class="skip-link" href="#main-content">Skip to content</a>'
         f'<header><div class="header-inner"><div class="brand-block"><h1>offerbound {_e(title)}</h1>'
-        f'<div class="meta">{_e(sub)}</div></div><nav aria-label="Primary">{nav}</nav></div></header>'
-        f'<main id="main-content">{body}</main><script>{_JS}</script></body></html>'
+        f'<div class="meta">{_e(sub)}</div></div>{nav_html}</div></header>'
+        f'<main id="main-content"><div id="live-status" class="status-bar" role="status" aria-live="polite" hidden></div>'
+        f'{body}</main><script>{_JS}</script></body></html>'
     )
 
 

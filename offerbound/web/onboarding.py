@@ -11,22 +11,40 @@ except ImportError:
     telegram = None
 
 CTX = {}
-_LANES = (("relocation", "Relocation"), ("remote", "Remote"), ("local", "Local"))
+_LANES = (
+    ("relocation", "Relocation", "Onsite or hybrid abroad with visa or relocation support"),
+    ("remote", "Global Remote", "Work remotely from your current country"),
+    ("local", "Local", "Roles based in the country where you currently live"),
+)
+_LLM_PRESETS = (
+    ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", ""),
+    ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", ""),
+    ("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", ""),
+    ("Ollama (Local)", "http://127.0.0.1:11434/v1", "llama3.1:8b", "ollama"),
+)
 
 
-def _inp(name, label, value="", kind="text", hint=""):
+class Notice(str):
+    """Non-error status message shown on onboarding step before advancing."""
+
+
+def _inp(name, label, value="", kind="text", hint="", placeholder="", autocomplete=""):
     h = f'<small class="meta">{_e(hint)}</small>' if hint else ""
-    return f'<label>{_e(label)}<input type="{kind}" name="{name}" value="{_a(value)}">{h}</label>'
+    ph = f' placeholder="{_a(placeholder)}"' if placeholder else ""
+    ac = f' autocomplete="{_a(autocomplete)}"' if autocomplete else ""
+    sc = ' spellcheck="false"' if kind in ("url", "email", "password") or autocomplete == "off" else ""
+    return f'<label>{_e(label)}<input type="{kind}" name="{name}" value="{_a(value)}"{ph}{ac}{sc}>{h}</label>'
 
 
-def _ta(name, label, value="", rows=10, hint=""):
+def _ta(name, label, value="", rows=10, hint="", placeholder=""):
     h = f'<small class="meta">{_e(hint)}</small>' if hint else ""
-    return f'<label>{_e(label)}<textarea name="{name}" rows="{rows}">{_e(value)}</textarea>{h}</label>'
+    ph = f' placeholder="{_a(placeholder)}"' if placeholder else ""
+    return f'<label>{_e(label)}<textarea name="{name}" rows="{rows}"{ph}>{_e(value)}</textarea>{h}</label>'
 
 
 def _chk(name, label, on, hint=""):
     h = f' <small class="meta">{_e(hint)}</small>' if hint else ""
-    return f'<label class="check"><input type="checkbox" name="{name}"{" checked" if on else ""}> {_e(label)}{h}</label>'
+    return f'<label class="check"><input type="checkbox" name="{name}"{" checked" if on else ""}> <span>{_e(label)}{h}</span></label>'
 
 
 def _csv(s):
@@ -55,20 +73,35 @@ def you_render(cfg, form):
     p = cfg["profile"]
     v = lambda k, d: _val(form, k, d)
     return (
-        _ta("cv_text", "CV (Markdown or plain text)", v("cv_text", _cv_text()), 14)
-        + '<label>Or upload .md / .txt / .pdf<input type="file" name="cv_file" accept=".md,.txt,.pdf">'
-        '<small class="meta">PDF text is extracted and shown above for review before saving.</small></label>'
-        + _inp("name", "Name", v("name", p["name"])) + _inp("email", "Email", v("email", p["email"]), "email")
-        + _inp("phone", "Phone", v("phone", p["phone"]))
-        + _ta("links", "Links (one per line)", v("links", "\n".join(p["links"])), 3)
-        + _inp("location_country", "Country you live in", v("location_country", p["location_country"]))
-        + _inp("work_authorization", "Authorised to work in (comma separated)",
-               v("work_authorization", ", ".join(p["work_authorization"])))
+        '<label>Upload CV file (.pdf, .md, or .txt)'
+        '<input type="file" name="cv_file" accept=".md,.txt,.pdf" '
+        'onchange="this.form.requestSubmit?this.form.requestSubmit():this.form.submit()">'
+        '<small class="meta">Selecting a file extracts the text below so you can review and edit before saving.</small></label>'
+        + _ta("cv_text", "Master CV text (Markdown or plain text)", v("cv_text", _cv_text()), 14,
+              "Every tailored CV and cover letter only uses facts and numbers found here.",
+              "Paste your full CV or upload a file above…")
+        + '<div class="form-grid">'
+        + _inp("name", "Full name", v("name", p["name"]), placeholder="e.g. Jane Doe…", autocomplete="name")
+        + _inp("email", "Email", v("email", p["email"]), "email", placeholder="e.g. jane@example.com…", autocomplete="email")
+        + _inp("phone", "Phone", v("phone", p["phone"]), "tel", placeholder="e.g. +62 812 0000 0000…", autocomplete="tel")
+        + _inp("location_country", "Country you live in", v("location_country", p["location_country"]),
+               placeholder="e.g. Indonesia…", autocomplete="country-name")
+        + "</div>"
+        + _ta("links", "Portfolio & profile links (one per line)", v("links", "\n".join(p["links"])), 3,
+              placeholder="https://github.com/username\nhttps://example.com…")
+        + '<div class="form-grid">'
+        + _inp("work_authorization", "Countries authorised to work in (comma separated)",
+               v("work_authorization", ", ".join(p["work_authorization"])),
+               "Used to flag visa eligibility per job.", "e.g. Indonesia, Germany…", "off")
+        + _inp("notice_period", "Notice period", v("notice_period", p["notice_period"]),
+               placeholder="e.g. 1 month, Immediate…", autocomplete="off")
+        + "</div>"
         + _chk("needs_sponsorship", "I need visa sponsorship for onsite roles abroad",
                "needs_sponsorship" in form if form else p["needs_sponsorship"])
-        + _inp("notice_period", "Notice period", v("notice_period", p["notice_period"]))
-        + _inp("salary_floor", "Salary floor (private, never sent to the LLM)",
-               v("salary_floor", "" if p["salary_floor"] is None else p["salary_floor"]), "number")
+        + _inp("salary_floor", "Minimum annual salary floor (optional, stays private)",
+               v("salary_floor", "" if p["salary_floor"] is None else p["salary_floor"]), "number",
+               "Whole number in your target currency. Stored locally only and never sent to any LLM.",
+               "e.g. 85000…", "off")
     )
 
 
@@ -86,7 +119,7 @@ def you_save(cfg, form):
                 return [f"Could not read PDF: {type(exc).__name__}"]
         else:
             form["cv_text"] = data.decode("utf-8", "replace")
-        return ["Extracted text from the upload. Check it below, fix anything odd, then save."]
+        return [Notice("Extracted text from your upload. Review it below, adjust anything odd, then click Save and continue.")]
     text = (form.get("cv_text") or "").strip()
     if not text:
         return ["CV text is required."]
@@ -109,14 +142,25 @@ def you_save(cfg, form):
 def prefs_render(cfg, form):
     p = cfg["preferences"]
     v = lambda k, d: _val(form, k, d)
-    lanes = "".join(_chk(f"lane_{k}", label, f"lane_{k}" in form if form else k in p["lanes"]) for k, label in _LANES)
+    lanes = "".join(
+        _chk(f"lane_{k}", label, f"lane_{k}" in form if form else k in p["lanes"], desc)
+        for k, label, desc in _LANES
+    )
     return (
-        _inp("countries", "Target countries (comma separated)", v("countries", ", ".join(p["countries"])))
-        + f"<fieldset><legend>Lanes</legend>{lanes}</fieldset>"
-        + _inp("roles", "Roles (comma separated)", v("roles", ", ".join(p["roles"])))
-        + _inp("keywords", "Keywords (comma separated)", v("keywords", ", ".join(p["keywords"])))
-        + _inp("min_score", "Minimum digest score (0-100)", v("min_score", p["min_score"]), "number")
-        + _inp("daily_fetch", "Daily fetch time (HH:MM, local)", v("daily_fetch", cfg["schedule"]["daily_fetch"]))
+        f"<fieldset><legend>Work setup (lanes)</legend>{lanes}</fieldset>"
+        + _inp("countries", "Target countries for relocation or timezone match (comma separated)",
+               v("countries", ", ".join(p["countries"])),
+               "Leave blank if any country works.", "e.g. NL, DE, GB, SG…", "off")
+        + _inp("roles", "Target role titles (comma separated)", v("roles", ", ".join(p["roles"])),
+               placeholder="e.g. Backend Engineer, Platform Engineer…", autocomplete="off")
+        + _inp("keywords", "Skills & keywords to prioritise (comma separated)", v("keywords", ", ".join(p["keywords"])),
+               placeholder="e.g. Go, Python, PostgreSQL, Kubernetes…", autocomplete="off")
+        + '<div class="form-grid">'
+        + _inp("min_score", "Minimum digest score (0 to 100)", v("min_score", p["min_score"]), "number",
+               "Jobs below this score stay searchable in All Jobs.", "70…", "off")
+        + _inp("daily_fetch", "Daily background fetch time (24h HH:MM)", v("daily_fetch", cfg["schedule"]["daily_fetch"]),
+               hint="Local machine time, for example 07:00.", placeholder="07:00…", autocomplete="off")
+        + "</div>"
     )
 
 
@@ -129,23 +173,35 @@ def prefs_save(cfg, form):
     if not m or int(m[1]) > 23 or int(m[2]) > 59:
         return ["Daily fetch time must be HH:MM"]
     cfg["schedule"]["daily_fetch"] = at
-    cfg["preferences"].update(countries=_csv(form.get("countries")), lanes=[k for k, _ in _LANES if f"lane_{k}" in form],
+    cfg["preferences"].update(countries=_csv(form.get("countries")), lanes=[k for k, _, _ in _LANES if f"lane_{k}" in form],
                               roles=_csv(form.get("roles")), keywords=_csv(form.get("keywords")), min_score=int(score))
     return []
 
 
 def _llm_fields(prefix, cur, form, label):
     v = lambda k, d: _val(form, prefix + k, d)
-    key_hint = f"stored: {config.mask(cur.get('api_key', ''))}, leave blank to keep" if cur.get("api_key") else ""
+    key_hint = (f"Stored key: {config.mask(cur.get('api_key', ''))}. Leave blank to keep it."
+                if cur.get("api_key") else "Stored locally in config.json. Leave blank for local Ollama if not needed.")
     return (
-        _inp(prefix + "base_url", f"{label} base URL", v("base_url", cur.get("base_url", "")), "url")
-        + _inp(prefix + "api_key", f"{label} API key", "", "password", key_hint)
-        + _inp(prefix + "model", f"{label} model", v("model", cur.get("model", "")))
+        _inp(prefix + "base_url", f"{label} base URL", v("base_url", cur.get("base_url", "")), "url",
+             placeholder="https://api.openai.com/v1…", autocomplete="off")
+        + _inp(prefix + "api_key", f"{label} API key", "", "password", key_hint, "Paste API key…", "off")
+        + _inp(prefix + "model", f"{label} model name", v("model", cur.get("model", "")),
+               placeholder="e.g. gpt-4o-mini…", autocomplete="off")
     )
 
 
 def llm_render(cfg, form):
-    return _llm_fields("", cfg["llm"]["default"], form, "Default")
+    presets = "".join(
+        f'<button type="button" data-preset-url="{_a(u)}" data-preset-model="{_a(m)}" data-preset-key="{_a(k)}">'
+        f'Use {_e(name)}</button>'
+        for name, u, m, k in _LLM_PRESETS
+    )
+    return (
+        '<div class="preset-bar"><span class="meta">Quick fill any OpenAI-compatible provider, then paste your API key:</span>'
+        f'{presets}</div>'
+        + _llm_fields("", cfg["llm"]["default"], form, "Default")
+    )
 
 
 def llm_save(cfg, form):
@@ -160,8 +216,19 @@ def llm_save(cfg, form):
 
 def models_render(cfg, form):
     feats = cfg["llm"]["features"]
-    return "<p>Optional per-feature overrides. Blank fields inherit the default.</p>" + "".join(
-        f"<fieldset><legend>{f}</legend>{_llm_fields(f + '_', feats.get(f, {}), form, f)}</fieldset>" for f in config.FEATURES
+    has_override = any(feats.get(f) for f in config.FEATURES) or any(
+        form and any(form.get(f"{f}_{k}") for k in ("base_url", "model", "api_key")) for f in config.FEATURES
+    )
+    open_attr = " open" if has_override else ""
+    groups = "".join(
+        f"<fieldset><legend>{_e(f)}</legend>{_llm_fields(f + '_', feats.get(f, {}), form, f)}</fieldset>"
+        for f in config.FEATURES
+    )
+    return (
+        "<p>Every task uses your Default LLM automatically. Most users can click <strong>Save and continue</strong> right away.</p>"
+        f'<details class="disclosure advanced-overrides"{open_attr}>'
+        "<summary>Advanced per-feature model overrides (optional)</summary>"
+        f"<p class=\"meta\">Leave blank to inherit Default. Useful if you want a cheaper model for rank and a stronger model for tailor.</p>{groups}</details>"
     )
 
 
@@ -195,10 +262,14 @@ def sources_render(cfg, form):
     rows = db.watches(conn) if conn else []
     existing = "".join(f"<li>{_e(r['company'])} ({_e(r['kind'])}: {_e(r['board_id'])})</li>" for r in rows)
     return (
-        f"<fieldset><legend>Sources</legend>{boxes}</fieldset>"
-        + f'<h3>Career pages to watch</h3><ul>{existing or "<li>none yet</li>"}</ul>'
-        + _inp("watch_company", "Company", _val(form, "watch_company", ""))
-        + _inp("watch_url", "Careers page URL", _val(form, "watch_url", ""), "url", "Greenhouse, Lever, Ashby and similar boards are detected automatically")
+        f"<fieldset><legend>Public job boards</legend>{boxes}</fieldset>"
+        + f'<h3>Optional: Watch a company careers page</h3><ul>{existing or "<li>None added yet</li>"}</ul>'
+        + '<div class="form-grid">'
+        + _inp("watch_company", "Company name", _val(form, "watch_company", ""), placeholder="e.g. Acme…", autocomplete="off")
+        + _inp("watch_url", "Careers page URL", _val(form, "watch_url", ""), "url",
+               "Greenhouse, Lever, Ashby, Workable, Recruitee, and Personio boards are detected automatically.",
+               "https://boards.greenhouse.io/…", "off")
+        + "</div>"
     )
 
 
@@ -219,12 +290,14 @@ def sources_save(cfg, form):
 
 def telegram_render(cfg, form):
     t = cfg["telegram"]
-    test = '<button type="submit" name="action" value="test">Send test</button>' if telegram else ""
+    test = '<button type="submit" name="action" value="test">Send test message</button>' if telegram else ""
     return (
-        _inp("bot_token", "Bot token", "", "password", f"stored: {config.mask(t['bot_token'])}" if t["bot_token"] else "")
-        + _inp("chat_id", "Chat ID", _val(form, "chat_id", t["chat_id"]))
-        + _chk("enabled", "Enable Telegram notifications", "enabled" in form if form else t["enabled"])
-        + f'<div class="actions">{test}<button type="submit" name="action" value="skip">Skip</button></div>'
+        "<p class=\"meta\">Optional daily digest notifications on Telegram. Create a bot via @BotFather, send it one message, or click Skip Telegram to use the web app only.</p>"
+        + _inp("bot_token", "Bot token", "", "password",
+               f"Stored: {config.mask(t['bot_token'])}" if t["bot_token"] else "", "123456:ABC-DEF…", "off")
+        + _inp("chat_id", "Chat ID", _val(form, "chat_id", t["chat_id"]), placeholder="e.g. 123456789…", autocomplete="off")
+        + _chk("enabled", "Enable daily Telegram digest notifications", "enabled" in form if form else t["enabled"])
+        + f'<div class="actions">{test}<button type="submit" name="action" value="skip">Skip Telegram</button></div>'
     )
 
 
@@ -237,7 +310,7 @@ def telegram_save(cfg, form):
         if telegram is None:
             return ["Telegram module not available."]
         ok, msg = telegram.send_test(token, chat)
-        return [("Test sent: " if ok else "Test failed: ") + msg]
+        return [Notice(f"Test sent: {msg}")] if ok else [f"Test failed: {msg}"]
     enabled = "enabled" in form
     if enabled and not (token and chat):
         return ["Bot token and chat ID are required when enabled."]
@@ -248,15 +321,18 @@ def telegram_save(cfg, form):
 def pdf_render(cfg, form):
     ok, msg = render.pdf_available()
     if ok:
-        return '<p class="notice">PDF output available (WeasyPrint found).</p>'
-    return (f"<p class=\"notice\">PDF output unavailable: {_e(msg)}</p>"
-            "<p>Documents will be saved as HTML instead. To enable PDF, install pango "
-            "(<code>brew install pango</code> on macOS, <code>apt install libpango-1.0-0</code> on Debian/Ubuntu) "
-            "and restart.</p>")
+        return '<p class="notice-ok">PDF export is ready (WeasyPrint detected). Tailored CVs and cover letters will save as PDF and HTML.</p>'
+    return (
+        "<p class=\"notice\">PDF export is currently optional and unavailable on this machine. Documents will save as print-ready HTML instead.</p>"
+        f"<pre>{_e(msg)}</pre>"
+        "<p>To enable direct PDF files later, install Pango (<code>brew install pango</code> on macOS or <code>apt install libpango-1.0-0</code> on Debian/Ubuntu) and restart offerbound.</p>"
+    )
 
 
 def finish_render(cfg, form):
-    return "<p>Everything is set. Saving runs the first fetch and ranking in the background, then opens the digest.</p>"
+    return (
+        "<div class=\"card\"><p>Setup is complete. Clicking <strong>Finish and fetch jobs</strong> starts your first background fetch and ranking pass, then opens your Digest automatically.</p></div>"
+    )
 
 
 def finish_save(cfg, form):
@@ -281,16 +357,25 @@ STEPS = [
 def page(cfg, n, token, form=None, errors=()):
     slug, title, render_step, _ = STEPS[n - 1]
     done = set(cfg["onboarding"]["done_steps"])
+    incomplete = config.first_incomplete_step(cfg) is not None
     nav = "".join(
-        f"<li>{'<strong>' if i == n else ''}<a href=\"/onboarding/{i}\">{i}. {_e(t)}{' ✓' if i in done else ''}</a>"
-        f"{'</strong>' if i == n else ''}</li>" for i, (_, t, _, _) in enumerate(STEPS, 1)
+        f'<li><a href="/onboarding/{i}"'
+        f'{" aria-current=\"step\"" if i == n else ""}'
+        f'{" class=\"is-done\"" if i in done and i != n else ""}>'
+        f'{i}. {_e(t)}{" ✓" if i in done else ""}</a></li>'
+        for i, (_, t, _, _) in enumerate(STEPS, 1)
     )
-    msgs = "".join(f"<p class=\"error\">{_e(m)}</p>" for m in errors)
+    msgs = "".join(
+        f'<p class="notice-ok" role="status">{_e(m)}</p>' if isinstance(m, Notice)
+        else f'<p class="error" role="alert">{_e(m)}</p>'
+        for m in errors
+    )
+    back = "" if incomplete else '<p><a class="btn" href="/settings">Back to Settings</a></p>'
     enc = ' enctype="multipart/form-data"' if slug == "you" else ""
-    label = "Finish and fetch" if slug == "finish" else "Save and continue"
+    label = "Finish and fetch jobs" if slug == "finish" else "Save and continue"
     body = (
-        f'<ol class="steps">{nav}</ol><h2>{_e(title)}</h2>{msgs}'
+        f'{back}<nav aria-label="Setup steps"><ol class="steps">{nav}</ol></nav><h2>Step {n} of {len(STEPS)}: {_e(title)}</h2>{msgs}'
         f'<form method="post" action="/onboarding/{n}"{enc}><input type="hidden" name="ob_token" value="{_a(token)}">'
         f'{render_step(cfg, form)}<button type="submit" class="primary">{label}</button></form>'
     )
-    return layout(f"setup {n}/{len(STEPS)}", body, token, current="settings", sub=title)
+    return layout(f"setup {n}/{len(STEPS)}", body, token, current="settings", sub=title, onboarding_mode=incomplete)
