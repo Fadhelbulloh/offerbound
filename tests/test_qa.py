@@ -4,7 +4,7 @@ from offerbound import db, llm, normalize, paths, qa
 from offerbound.config import DEFAULTS
 
 PROFILE = {**DEFAULTS["profile"], "name": "Jane Doe", "email": "jane@example.com", "location_country": "Indonesia",
-           "work_authorization": ["Indonesia"], "notice_period": "1 month", "salary_floor": 999999}
+           "work_authorization": ["Indonesia"], "notice_period": "1 month", "salary_floor": 999999, "salary_currency": "EUR"}
 CFG = {**DEFAULTS, "profile": PROFILE}
 EST = {"currency": "EUR", "low": 60000, "high": 70000, "period": "year"}
 
@@ -81,6 +81,16 @@ def test_salary_answer_respects_floor():
     assert qa.salary_answer(EST, None) == "EUR 65,000 per year"
     assert qa.salary_answer(EST, 10000) == "EUR 65,000 per year"
     assert qa.salary_answer({"currency": "USD", "low": 50, "high": 70, "period": "hourly"}, None) == "USD 60 per hour"
+
+def test_salary_answer_floor_only_in_matching_currency():
+    assert qa.salary_answer(EST, 90000, "EUR") == "EUR 90,000 per year"
+    assert qa.salary_answer(EST, 90000, "eur") == "EUR 90,000 per year"
+    assert qa.salary_answer(EST, 90000, "USD") == "EUR 65,000 per year"
+
+def test_run_ignores_floor_in_other_currency(conn, jid, capture_llm):
+    capture_llm.json_replies = [EST, {"answers": [{"n": 1, "answer": "SALARY"}]}]
+    out = qa.run(conn, {**CFG, "profile": {**PROFILE, "salary_currency": "USD"}}, jid, "Expected salary?")
+    assert out["answers"] == ["EUR 65,000 per year"]
 
 
 def test_profile_facts_omit_floor():

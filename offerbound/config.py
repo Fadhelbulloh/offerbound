@@ -19,6 +19,7 @@ DEFAULTS = {
         "needs_sponsorship": True,
         "notice_period": "",
         "salary_floor": None,
+        "salary_currency": "USD",
         "cv_file": "",
     },
     "preferences": {

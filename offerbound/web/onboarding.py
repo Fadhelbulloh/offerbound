@@ -24,6 +24,9 @@ _LLM_PRESETS = (
 )
 
 
+CURRENCIES = ("USD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "CHF", "NZD", "IDR", "MYR", "INR", "AED")
+
+
 class Notice(str):
     """Non-error status message shown on onboarding step before advancing."""
 
@@ -40,6 +43,11 @@ def _ta(name, label, value="", rows=10, hint="", placeholder=""):
     h = f'<small class="meta">{_e(hint)}</small>' if hint else ""
     ph = f' placeholder="{_a(placeholder)}"' if placeholder else ""
     return f'<label>{_e(label)}<textarea name="{name}" rows="{rows}"{ph}>{_e(value)}</textarea>{h}</label>'
+
+
+def _sel(name, label, value, options):
+    opts = "".join(f'<option value="{_a(o)}"{" selected" if o == value else ""}>{_e(o)}</option>' for o in options)
+    return f'<label>{_e(label)}<select name="{name}">{opts}</select></label>'
 
 
 def _chk(name, label, on, hint=""):
@@ -125,10 +133,12 @@ def you_render(cfg, form):
                placeholder="e.g. 1 month, Immediate…", autocomplete="off")
         + _chk("needs_sponsorship", "I need visa sponsorship for onsite roles abroad",
                "needs_sponsorship" in form if form else p["needs_sponsorship"])
+        + '<div class="form-grid">'
         + _inp("salary_floor", "Minimum annual salary floor (optional, stays private)",
                v("salary_floor", "" if p["salary_floor"] is None else p["salary_floor"]), "number",
-               "Whole number in your target currency. Stored locally only and never sent to any LLM.",
-               "e.g. 85000…", "off")
+               "Whole number. Stored locally only and never sent to any LLM.", "e.g. 85000…", "off")
+        + _sel("salary_currency", "Salary currency", v("salary_currency", p["salary_currency"]), CURRENCIES)
+        + "</div>"
     )
 
 
@@ -153,6 +163,9 @@ def you_save(cfg, form):
     floor = (form.get("salary_floor") or "").strip()
     if floor and not floor.isdigit():
         return ["Salary floor must be a whole number."]
+    currency = (form.get("salary_currency") or "USD").strip().upper()
+    if currency not in CURRENCIES:
+        return [f"Unknown currency: {currency}"]
     auth, errors = _countries(form, "work_authorization")
     if errors:
         return errors
@@ -164,7 +177,7 @@ def you_save(cfg, form):
         links=_many(form, "links"), location_country=form.get("location_country", "").strip(),
         work_authorization=auth,
         needs_sponsorship="needs_sponsorship" in form, notice_period=form.get("notice_period", "").strip(),
-        salary_floor=int(floor) if floor else None, cv_file="cv/cv.md",
+        salary_floor=int(floor) if floor else None, salary_currency=currency, cv_file="cv/cv.md",
     )
     return []
 

@@ -49,8 +49,10 @@ def profile_facts(profile):
     return "\n".join(lines) or "(no profile on file)"
 
 
-def salary_answer(estimate, floor):
+def salary_answer(estimate, floor, floor_currency=None):
     mid = (estimate["low"] + estimate["high"]) / 2
+    if floor_currency and floor_currency.upper() != str(estimate["currency"]).upper():
+        floor = None
     return "%s %s per %s" % (estimate["currency"], format(int(max(mid, floor or 0)), ","), _PERIOD.get(estimate["period"], estimate["period"]))
 
 
@@ -171,7 +173,7 @@ def run(conn, cfg, job_id, question_text):
     payload = llm.complete_json("qa", _fill("qa", job, cv, facts, **{"{questions}": numbered}), system=_SYSTEM, max_tokens=4000)
     answers = parse_answers(payload, len(questions))
     if est:
-        local = salary_answer(est, cfg["profile"].get("salary_floor"))
+        local = salary_answer(est, cfg["profile"].get("salary_floor"), cfg["profile"].get("salary_currency"))
         answers = [local if _SALARY_RE.search(q) else a for q, a in zip(questions, answers)]
     email = None
     if recipients:

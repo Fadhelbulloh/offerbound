@@ -105,7 +105,7 @@ def test_salary_floor_saved_locally_only(srv):
                                          "work_authorization": ["Indonesia", "EU"], "needs_sponsorship": "on", "links": ["a", "b"]})
     assert r.status == 302 and r.headers["Location"] == "/onboarding/2"
     p = config.load()["profile"]
-    assert p["salary_floor"] == 5000 and p["name"] == "Ada" and p["needs_sponsorship"] is True
+    assert p["salary_floor"] == 5000 and p["salary_currency"] == "USD" and p["name"] == "Ada" and p["needs_sponsorship"] is True
     assert p["work_authorization"] == ["indonesia", "eu"] and p["links"] == ["a", "b"]
     assert paths.file("cv", "cv.md").read_text().startswith("# Ada")
     assert _done() == [1]
@@ -143,6 +143,20 @@ def test_step2_country_rows(srv):
     assert config.load()["preferences"]["countries"] == ["netherlands", "eu"]
     assert 'list="ob-countries"' in get(srv, "/onboarding/2").body
 
+
+def test_salary_currency(srv):
+    base = {"cv_text": "# Ada", "name": "Ada"}
+    r = post_form(srv, "/onboarding/1", {**base, "salary_floor": "70000", "salary_currency": "EUR"})
+    assert r.status == 302
+    p = config.load()["profile"]
+    assert p["salary_floor"] == 70000 and p["salary_currency"] == "EUR"
+    body = get(srv, "/onboarding/1").body
+    assert '<option value="EUR" selected>' in body and 'name="salary_currency"' in body and 'value="70000"' in body
+    r = post_form(srv, "/onboarding/1", {**base, "salary_floor": "", "salary_currency": "XXX"})
+    assert r.status == 200 and "Unknown currency" in r.body and config.load()["profile"]["salary_currency"] == "EUR"
+    r = post_form(srv, "/onboarding/1", {**base, "salary_floor": "", "salary_currency": "IDR"})
+    assert r.status == 302 and config.load()["profile"]["salary_floor"] is None
+    assert config.load()["profile"]["salary_currency"] == "IDR"
 
 def test_step1_requires_cv(srv):
     r = post_form(srv, "/onboarding/1", {"cv_text": "", "name": "Ada"})

@@ -525,7 +525,7 @@ def settings(cfg, token=""):
             ("Work auth", ", ".join(_country(x) for x in p.get("work_authorization", [])) or "Not set"),
             ("Needs sponsorship", "Yes" if p.get("needs_sponsorship") else "No"),
             ("Notice period", p.get("notice_period") or "Not set"),
-            ("Salary floor", "Saved locally (private)" if p.get("salary_floor") is not None else "Not set"),
+            ("Salary floor", f"Saved locally (private, {p.get('salary_currency') or 'USD'})" if p.get("salary_floor") is not None else "Not set"),
             ("Master CV", "Ready (cv/cv.md)" if cv_exists else "Missing"),
         ])
         + "</section>"
