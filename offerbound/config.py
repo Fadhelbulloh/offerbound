@@ -1,0 +1,80 @@
+import copy
+import json
+import os
+import tempfile
+
+from offerbound import paths
+
+FEATURES = ("extract", "rank", "tailor", "qa")
+ONBOARDING_STEPS = 8
+
+DEFAULTS = {
+    "profile": {
+        "name": "",
+        "email": "",
+        "phone": "",
+        "links": [],
+        "location_country": "",
+        "work_authorization": [],
+        "needs_sponsorship": True,
+        "notice_period": "",
+        "salary_floor": None,
+        "cv_file": "",
+    },
+    "preferences": {
+        "countries": [],
+        "lanes": ["relocation", "remote"],
+        "roles": [],
+        "keywords": [],
+        "min_score": 60,
+    },
+    "llm": {
+        "default": {"base_url": "", "api_key": "", "model": ""},
+        "features": {f: {} for f in FEATURES},
+    },
+    "sources": {"enabled": {}, "feeds": []},
+    "telegram": {"enabled": False, "bot_token": "", "chat_id": ""},
+    "schedule": {"daily_fetch": "07:00"},
+    "onboarding": {"done_steps": []},
+}
+
+
+def _path():
+    return paths.file("config.json")
+
+
+def load() -> dict:
+    p = _path()
+    if not p.exists():
+        return copy.deepcopy(DEFAULTS)
+    try:
+        return json.loads(p.read_text())
+    except json.JSONDecodeError:
+        p.replace(p.with_name("config.json.bad"))
+        return copy.deepcopy(DEFAULTS)
+
+
+def save(cfg: dict) -> None:
+    p = _path()
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(cfg, f, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def llm_for(cfg: dict, feature: str) -> dict:
+    return {**cfg["llm"]["default"], **cfg["llm"]["features"].get(feature, {})}
+
+
+def first_incomplete_step(cfg: dict) -> int | None:
+    done = set(cfg["onboarding"]["done_steps"])
+    return next((s for s in range(1, ONBOARDING_STEPS + 1) if s not in done), None)
+
+
+def mask(secret: str) -> str:
+    return "••••" + secret[-4:] if len(secret) >= 4 else ""
