@@ -64,3 +64,22 @@ def test_html_fallback_when_write_pdf_fails(monkeypatch, tmp_path):
     out = render.to_file("# Hi", tmp_path / "cv", "cv")
     assert out == tmp_path / "cv.html" and out.exists()
     assert not (tmp_path / "cv.pdf").exists()
+
+
+def test_pdf_available_repeated_real_calls_never_crash():
+    import gc
+    import threading
+
+    results = []
+
+    def check():
+        results.append(render.pdf_available())
+        gc.collect()
+
+    for _ in range(4):
+        t = threading.Thread(target=check)
+        t.start()
+        t.join()
+    assert len(results) == 4
+    assert len(set(results)) == 1
+

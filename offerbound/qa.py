@@ -97,8 +97,47 @@ def parse_answers(payload, count):
     return [by_n[n] for n in range(1, count + 1)]
 
 
+_QA_CSS = """
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+body {
+  background: #1a1e1d; color: #edf2f0;
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  padding: 1.5rem 1rem 3.5rem;
+}
+main { max-width: 780px; margin: 0 auto; min-width: 0; overflow-wrap: anywhere; }
+h1 { font-size: 1.3rem; line-height: 1.3; margin: 0 0 .25rem; letter-spacing: -.015em; }
+h1 + p { color: #b7c6c0; font-size: .92rem; margin: 0 0 1.25rem; }
+h2 {
+  font-size: .96rem; color: #83dfb6; margin: 1.35rem 0 .5rem; padding-top: .95rem;
+  border-top: 1px solid #333e3a; line-height: 1.4;
+}
+blockquote {
+  margin: 0 0 1.1rem; padding: .65rem .85rem; background: #2a2818;
+  border: 1px solid #8f7d34; border-radius: 6px; color: #ebd07f; font-size: .88rem;
+}
+blockquote p { margin: 0; }
+p, li { color: #edf2f0; margin: 0 0 .65rem; }
+h2 + p {
+  background: #222826; border: 1px solid #53655e; border-radius: 8px; padding: .75rem .9rem;
+}
+ul { padding-left: 1.25rem; margin: 0 0 .75rem; }
+pre {
+  background: #171b1a; border: 1px solid #70847d; border-radius: 8px; padding: .85rem;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: .86rem; line-height: 1.55; max-width: 100%;
+}
+@media print {
+  body { background: #fff; color: #111; padding: 0; }
+  h1 + p { color: #444; }
+  h2 { color: #111; border-top-color: #ccc; }
+  blockquote, h2 + p, pre { background: #fff; color: #111; border-color: #999; }
+}
+""".strip()
+
+
 def render(job, questions, answers, est, email):
     e = lambda s: escape(str(s or ""), quote=False)
+    title_txt = "%s at %s" % (e(job["title"]), e(job["company"]))
     md = "# %s\n\n%s · %s\n\n" % (e(job["title"]), e(job["company"]), e(job["location"] or "unspecified"))
     if est:
         md += "> salary: model estimate, not from the posting. %s %s to %s per %s\n\n" % (
@@ -108,7 +147,14 @@ def render(job, questions, answers, est, email):
     if email:
         md += "## Email draft\n\nAttach CV and cover letter PDFs before sending.\n\n- To: %s\n- Subject: %s\n\n<pre>%s</pre>\n" % (
             e(", ".join(email["to"]) or "(no address found)"), e(email["subject"]), e(email["body"]))
-    return markdown.markdown(md)
+    body = markdown.markdown(md)
+    return (
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="theme-color" content="#1a1e1d">'
+        f"<title>Application Q&amp;A: {title_txt}</title><style>{_QA_CSS}</style></head>"
+        f"<body><main>{body}</main></body></html>"
+    )
 
 
 def run(conn, cfg, job_id, question_text):

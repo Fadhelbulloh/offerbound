@@ -145,3 +145,15 @@ def test_run_rejects_bad_input(conn, jid, capture_llm):
     capture_llm.json_replies = [{"answers": [{"n": 1, "answer": "only one"}]}]
     with pytest.raises(ValueError):
         qa.run(conn, CFG, jid, "A?\nB?")
+
+
+def test_qa_html_is_complete_styled_sandbox_safe_document(conn, jid, capture_llm):
+    capture_llm.json_replies = [EST, {"answers": [{"n": 1, "answer": "SALARY"}]}]
+    out = qa.run(conn, CFG, jid, "Expected salary?")
+    html = out["path"].read_text(encoding="utf-8")
+    assert html.startswith("<!DOCTYPE html>")
+    assert '<meta name="viewport"' in html
+    assert "<style>" in html and "@media print" in html
+    assert "overflow-wrap: anywhere" in html
+    assert "<script" not in html.lower()
+

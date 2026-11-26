@@ -107,7 +107,7 @@ code { background: var(--surface-inset); padding: .1rem .35rem; border-radius: 4
 
 .row { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; }
 .title { font-size: 1.02rem; font-weight: 650; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
-.title a { color: var(--text); }
+.title a { color: var(--text); display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 .title a:hover { color: var(--link); }
 .score {
   display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; font-weight: 700;
@@ -211,7 +211,7 @@ form fieldset {
 form fieldset legend { padding: 0 .35rem; font-weight: 650; color: var(--text); font-size: .86rem; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; width: 100%; }
 
-textarea, select, input[type=text], input[type=search], input[type=url], input[type=email], input[type=tel], input[type=password], input[type=number], input[type=file] {
+textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=hidden]) {
   width: 100%; max-width: 100%; min-height: 44px; background: var(--surface-inset);
   border: 1px solid var(--border-control); border-radius: var(--radius-sm);
   color: var(--text); font: inherit; font-size: .9rem; padding: .55rem .72rem;

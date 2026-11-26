@@ -92,7 +92,7 @@ def you_render(cfg, form):
         + '<div class="form-grid">'
         + _inp("work_authorization", "Countries authorised to work in (comma separated)",
                v("work_authorization", ", ".join(p["work_authorization"])),
-               "Used to flag visa eligibility per job.", "e.g. Indonesia, Germany…", "off")
+               hint="Used to flag visa eligibility per job.", placeholder="e.g. Indonesia, Germany…", autocomplete="off")
         + _inp("notice_period", "Notice period", v("notice_period", p["notice_period"]),
                placeholder="e.g. 1 month, Immediate…", autocomplete="off")
         + "</div>"
@@ -150,7 +150,7 @@ def prefs_render(cfg, form):
         f"<fieldset><legend>Work setup (lanes)</legend>{lanes}</fieldset>"
         + _inp("countries", "Target countries for relocation or timezone match (comma separated)",
                v("countries", ", ".join(p["countries"])),
-               "Leave blank if any country works.", "e.g. NL, DE, GB, SG…", "off")
+               hint="Leave blank if any country works.", placeholder="e.g. NL, DE, GB, SG…", autocomplete="off")
         + _inp("roles", "Target role titles (comma separated)", v("roles", ", ".join(p["roles"])),
                placeholder="e.g. Backend Engineer, Platform Engineer…", autocomplete="off")
         + _inp("keywords", "Skills & keywords to prioritise (comma separated)", v("keywords", ", ".join(p["keywords"])),
