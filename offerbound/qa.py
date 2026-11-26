@@ -8,7 +8,10 @@ from .rank import cv_text
 
 _MAX_DESCRIPTION = 8000
 _MAX_QUESTIONS = 20
-_SALARY_RE = re.compile(r"\b(salary|compensation|pay|rate|remuneration)\b", re.IGNORECASE)
+_SALARY_RE = re.compile(
+    r"\b(salary|compensation|remuneration|pay expectation|expected pay|(?:hourly|daily|day) rate|rate expectation)\b",
+    re.IGNORECASE,
+)
 _SYSTEM = "You answer job application form questions for a candidate. Reply with a single JSON object and nothing else."
 _ESTIMATE_SYSTEM = "You estimate a realistic base salary band for one job and one candidate. Reply with a single JSON object and nothing else."
 _PERIOD = {"year": "year", "annual": "year", "yearly": "year", "month": "month", "monthly": "month", "hour": "hour", "hourly": "hour"}
@@ -103,9 +106,9 @@ def render(job, questions, answers, est, email):
     for i, (q, a) in enumerate(zip(questions, answers), 1):
         md += "## %d. %s\n\n%s\n\n" % (i, e(q), e(a))
     if email:
-        md += "## Email draft\n\nAttach CV and cover letter PDFs before sending.\n\n- To: %s\n- Subject: %s\n\n```\n%s\n```\n" % (
-            e(", ".join(email["to"]) or "(no address found)"), e(email["subject"]), email["body"])
-    return markdown.markdown(md, extensions=["fenced_code"])
+        md += "## Email draft\n\nAttach CV and cover letter PDFs before sending.\n\n- To: %s\n- Subject: %s\n\n<pre>%s</pre>\n" % (
+            e(", ".join(email["to"]) or "(no address found)"), e(email["subject"]), e(email["body"]))
+    return markdown.markdown(md)
 
 
 def run(conn, cfg, job_id, question_text):
@@ -128,7 +131,7 @@ def run(conn, cfg, job_id, question_text):
     if recipients:
         body = llm.complete("qa", email_draft.body_prompt(job, cv, facts), system=_SYSTEM.replace("a single JSON object", "plain text"))
         email = email_draft.build(job, body, cfg)
-        email["to"] = list(dict.fromkeys(recipients + email["to"]))
+        email["to"] = email_draft.recipients(recipients + email["to"], cfg)
     path = paths.file("out", str(job_id), "qa.html")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(job, questions, answers, est, email), encoding="utf-8")

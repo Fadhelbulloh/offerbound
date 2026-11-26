@@ -28,7 +28,7 @@ def test_rejects_addresses_beyond_rfc_length_limits():
 
 
 def test_build_wraps_body_with_identity():
-    job = {"title": "Backend Engineer", "company": "Acme", "description": "Apply at jobs@acme.io"}
+    job = {"title": "Backend Engineer", "company": "Acme", "description": "Apply at jobs@acme.io or JANE@example.com"}
     out = email_draft.build(job, "I build Go services.\n\nCV attached.", {"profile": PROFILE})
     assert out["to"] == ["jobs@acme.io"]
     assert out["subject"] == "Application for Backend Engineer: Jane Doe"

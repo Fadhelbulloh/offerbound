@@ -70,8 +70,10 @@ What is your proudest project?"""
 
 
 def test_asks_salary():
-    assert qa.asks_salary(["Why us?", "Expected compensation?"])
-    assert not qa.asks_salary(["Why us?", "Notice period?"])
+    for q in ("Expected salary?", "What is your hourly rate?", "Expected compensation?", "Pay expectation?"):
+        assert qa.asks_salary([q]), q
+    for q in ("What rate limit did you implement?", "Describe your pay-per-use billing work", "Notice period?"):
+        assert not qa.asks_salary([q]), q
 
 
 def test_salary_answer_respects_floor():
@@ -123,13 +125,15 @@ def test_run_without_salary_question_skips_estimate(conn, jid, capture_llm):
 
 def test_run_drafts_email_when_address_given(conn, jid, capture_llm):
     capture_llm.json_replies = [{"answers": [{"n": 1, "answer": "Because Go."}]}]
-    out = qa.run(conn, CFG, jid, "Why us?\nSend to hr@acme.io")
+    capture_llm.text_reply = "I build Go services.\n\n```\n<b>x</b>\n```"
+    out = qa.run(conn, CFG, jid, "Why us?\nSend to hr@acme.io, cc Jane@Example.com and HR@acme.io")
     assert out["questions"] == ["Why us?"]
     assert out["email"]["to"] == ["hr@acme.io", "jobs@acme.io"]
     assert out["email"]["subject"] == "Application for Backend <Engineer>: Jane Doe"
     assert out["email"]["body"].startswith("Dear Acme & Co Hiring Team,\n\nI build Go services.")
     html = out["path"].read_text()
     assert "hr@acme.io" in html and "I build Go services." in html
+    assert "```\n&lt;b&gt;x&lt;/b&gt;\n```" in html and "<b>x</b>" not in html
     assert "Redis outage" in capture_llm.prompts[2]
 
 

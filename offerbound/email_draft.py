@@ -24,6 +24,15 @@ def extract_recipients(text):
     return found
 
 
+def recipients(addresses, cfg):
+    seen, out = {(cfg["profile"].get("email") or "").lower()}, []
+    for a in addresses:
+        if a.lower() not in seen:
+            seen.add(a.lower())
+            out.append(a)
+    return out
+
+
 def body_prompt(job, cv, facts):
     return (
         llm.prompt("email")
@@ -41,7 +50,7 @@ def build(job, body, cfg):
     signoff = "\n".join(x for x in ["Best regards,", p.get("name"), contact, *(p.get("links") or ())] if x)
     greeting = "Dear " + ((job["company"] + " ") if job["company"] else "") + "Hiring Team,"
     return {
-        "to": extract_recipients(job["description"]),
+        "to": recipients(extract_recipients(job["description"]), cfg),
         "subject": "Application for " + (job["title"] or "the role") + ": " + (p.get("name") or ""),
         "body": "\n\n".join([greeting, body.strip(), signoff]) + "\n",
     }
