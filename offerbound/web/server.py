@@ -12,7 +12,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import config, db, extract, paths, pipeline, qa, tailor
+from .. import config, db, extract, paths, pipeline, qa, sources, tailor, watch
 from . import onboarding, pages
 
 TOKEN = secrets.token_urlsafe(16)
@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/settings":
             return self._send(200, pages.settings(cfg, TOKEN))
         if path == "/sources":
-            return self._send(200, pages.sources_page(db.last_source_runs(conn), cfg, TOKEN))
+            return self._send(200, pages.sources(cfg, db.last_source_runs(conn), db.watches(conn), TOKEN))
         if path.startswith("/api/task/"):
             rec = self.server.tasks.get(path[10:])
             if rec is None:
@@ -218,6 +218,41 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.server.enqueue(lambda: qa.run(conn, cfg, jid, questions)))
         if path == "/api/fetch":
             return self._json(200, self.server.enqueue(lambda: pipeline.run_daily(conn, cfg)))
+        if path == "/api/source/toggle":
+            name = str(body.get("name") or "")
+            if name not in sources.SOURCES:
+                raise HttpError(400, "unknown source")
+            cfg["sources"].setdefault("enabled", {})[name] = bool(body.get("enabled"))
+            config.save(cfg)
+            return self._json(200, {"ok": True})
+        if path == "/api/feed/add":
+            url, label = str(body.get("url") or "").strip(), str(body.get("label") or "").strip()
+            feeds = cfg["sources"].setdefault("feeds", [])
+            if any(f["url"] == url for f in feeds):
+                raise HttpError(400, "Feed already added")
+            try:
+                sources.feed.validate(url)
+            except ValueError as exc:
+                raise HttpError(400, str(exc))
+            feeds.append({"url": url, "label": label})
+            config.save(cfg)
+            return self._json(200, {"ok": True})
+        if path == "/api/feed/remove":
+            cfg["sources"]["feeds"] = [f for f in cfg["sources"].get("feeds", []) if f["url"] != body.get("url")]
+            config.save(cfg)
+            return self._json(200, {"ok": True})
+        if path == "/api/watch/add":
+            try:
+                wid = watch.add(conn, str(body.get("company") or "").strip(), str(body.get("career_url") or "").strip())
+            except (watch.Unsupported, ValueError) as exc:
+                raise HttpError(400, str(exc))
+            return self._json(200, {"ok": True, "id": wid})
+        if path == "/api/watch/toggle":
+            db.set_watch_enabled(conn, _int(body.get("id")), bool(body.get("enabled")))
+            return self._json(200, {"ok": True})
+        if path == "/api/watch/remove":
+            db.remove_watch(conn, _int(body.get("id")))
+            return self._json(200, {"ok": True})
         raise HttpError(404, "not found")
 
 

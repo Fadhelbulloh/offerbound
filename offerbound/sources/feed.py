@@ -1,7 +1,22 @@
+from urllib.parse import urlsplit
+
 import feedparser
 
 from offerbound import http
 from offerbound.normalize import normalize
+
+def validate(url):
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("Feed URL must start with http:// or https://")
+    if http.is_blocked(url):
+        raise ValueError("LinkedIn/Wellfound feeds are not supported")
+    try:
+        parsed = feedparser.parse(http.get_text(url))
+    except Exception as exc:
+        raise ValueError(f"Could not fetch feed: {exc}")
+    if not parsed.entries:
+        raise ValueError("No entries found in feed")
+
 
 def fetch_feed(url, source, label):
     parsed = feedparser.parse(http.get_text(url))

@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urlparse
 
-from .. import db, config, sources
+from .. import config
+from ..sources import SOURCES
 
 _LANES = {"remote": "Global Remote", "relocation": "Relocation", "remote_id": "Remote ID"}
 _ELIG = {"confirmed": ("Confirmed", "chip-ok"), "likely": ("Likely", "chip-warn"), "unclear": ("Unclear", "chip-muted"),
@@ -25,6 +26,8 @@ else if(t.state==='error'){b.textContent='failed: '+t.error}
 else setTimeout(function(){poll(id,b)},1000)})}
 document.addEventListener('click',function(e){var b=e.target.closest('button[data-api]');if(!b)return;
 call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b)});
+document.addEventListener('change',function(e){var c=e.target.closest('input[data-api]');if(!c)return;
+var body=JSON.parse(c.dataset.body||'{}');body.enabled=c.checked;call(c.dataset.api,body,c)});
 document.addEventListener('submit',function(e){var f=e.target.closest('form[data-api]');if(!f)return;e.preventDefault();
 var body={};new FormData(f).forEach(function(v,k){body[k]=v});call(f.dataset.api,body,f.querySelector('button'))});
 """
@@ -50,8 +53,8 @@ def local_time(iso):
 
 def source_label(source, cfg=None):
     source = source or ""
-    if source in sources.SOURCES:
-        return sources.SOURCES[source].LABEL
+    if source in SOURCES:
+        return SOURCES[source].LABEL
     if source.startswith("watch:"):
         return "Company site"
     if source == "manual":
@@ -189,16 +192,50 @@ def settings(cfg, token=""):
     return layout("settings", body, token, current="settings")
 
 
-def sources_page(runs, cfg, token=""):
+def _run_cells(r):
+    if not r:
+        return "<td>never</td><td></td>"
+    result = f'<span class="chip chip-err">{_e(r["error"])}</span>' if r["error"] else f'{r["count"]} jobs'
+    return f"<td>{local_time(r['ran_at'])}</td><td>{result}</td>"
+
+
+def _toggle(api, body, on, label):
+    return (f'<input type="checkbox" aria-label="{_a(label)}" data-api="{api}" data-body="{_a(json.dumps(body))}"'
+            f'{" checked" if on else ""}>')
+
+
+def sources(cfg, runs, watches, token=""):
     enabled = cfg["sources"].get("enabled", {})
-    names = [(n, m.LABEL) for n, m in sources.SOURCES.items()] + \
-            [("feed:" + f["url"], f.get("label") or f["url"]) for f in cfg["sources"].get("feeds", [])]
-    rows = ""
-    for name, label in names:
-        r = runs.get(name)
-        last = f"{local_time(r['ran_at'])} . {'ok' if r['ok'] else 'failed'} . {r['count']}" + (
-            f" . {_e(r['error'])}" if r["error"] else "") if r else "never"
-        rows += f"<tr><td>{_e(label)}</td><td>{'on' if enabled.get(name, True) else 'off'}</td><td>{last}</td></tr>"
-    body = f"<h2>Sources</h2><table><tr><th>source</th><th>enabled</th><th>last run</th></tr>{rows}</table>" + \
-        _btn("fetch now", "/api/fetch", {}, "primary")
+    boards = "".join(
+        f'<tr><td><a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a></td>'
+        f'<td class="meta">{_e(m.TOS_NOTE)}</td>{_run_cells(runs.get(n))}'
+        f'<td>{_toggle("/api/source/toggle", {"name": n}, enabled.get(n, True), "enable " + m.LABEL)}</td></tr>'
+        for n, m in SOURCES.items()
+    )
+    feeds = "".join(
+        f'<tr><td>{_e(f.get("label") or f["url"])}</td><td class="meta">{_e(f["url"])}</td>'
+        f'{_run_cells(runs.get("feed:" + f["url"]))}<td>{_btn("remove", "/api/feed/remove", {"url": f["url"]})}</td></tr>'
+        for f in cfg["sources"].get("feeds", [])
+    ) or "<tr><td colspan=5>none yet</td></tr>"
+    watched = "".join(
+        f'<tr><td>{_e(w["company"])}</td><td class="meta">{_e(w["career_url"])}</td><td>{_e(w["kind"])}</td>'
+        f'{_run_cells(runs.get("watch:" + w["company"]))}'
+        f'<td>{_toggle("/api/watch/toggle", {"id": w["id"]}, w["enabled"], "enable " + w["company"])}'
+        f'{_btn("remove", "/api/watch/remove", {"id": w["id"]})}</td></tr>'
+        for w in watches
+    ) or "<tr><td colspan=6>none yet</td></tr>"
+    body = (
+        "<h2>Job boards</h2><table><tr><th>source</th><th>terms</th><th>last run</th><th>result</th><th>on</th></tr>"
+        f"{boards}</table>{_btn('fetch now', '/api/fetch', {}, 'primary')}"
+        "<h2>Your feeds</h2><table><tr><th>label</th><th>url</th><th>last run</th><th>result</th><th></th></tr>"
+        f"{feeds}</table>"
+        '<form data-api="/api/feed/add"><label>Feed URL<input type="url" name="url" required></label>'
+        '<label>Label<input type="text" name="label"></label><button type="submit">add feed</button></form>'
+        "<h2>Watched companies</h2><table><tr><th>company</th><th>careers page</th><th>kind</th><th>last run</th>"
+        f"<th>result</th><th></th></tr>{watched}</table>"
+        '<form data-api="/api/watch/add"><label>Company<input type="text" name="company" required></label>'
+        '<label>Careers page URL<input type="url" name="career_url" required>'
+        '<small class="meta">Greenhouse, Lever, Ashby and similar boards are detected automatically</small></label>'
+        '<button type="submit">watch</button></form>'
+    )
     return layout("sources", body, token, current="sources")

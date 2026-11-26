@@ -201,10 +201,11 @@ def sources_save(cfg, form):
         if not company:
             return ["Company name is required for a watched page."]
         try:
-            kind, board = watch.resolve(url)
+            watch.add(CTX["server"].conn, company, url)
         except watch.Unsupported as exc:
             return [f"Unsupported careers page: {exc}"]
-        db.add_watch(CTX["server"].conn, company, url, kind, board)
+        except ValueError as exc:
+            return [str(exc)]
     return []
 
 

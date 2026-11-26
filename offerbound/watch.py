@@ -26,6 +26,17 @@ def resolve(career_url):
         raise Unsupported("No supported ATS found")
     return detected
 
+def add(conn, company, career_url):
+    from . import db
+
+    if not company or not career_url:
+        raise ValueError("Company and careers page URL are required")
+    if any(r["career_url"] == career_url for r in db.watches(conn)):
+        raise ValueError("Already watching " + career_url)
+    kind, board = resolve(career_url)
+    return db.add_watch(conn, company, career_url, kind, board)
+
+
 def fetch_watched(conn):
     from . import db
 
