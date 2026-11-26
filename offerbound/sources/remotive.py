@@ -20,6 +20,6 @@ def fetch():
             "description": i.get("description"),
             "posted_at": i.get("publication_date"),
         })
-        for i in http.get_json(URL, params={"limit": 200}).get("jobs", [])
+        for i in (http.get_json(URL, params={"limit": 200}).get("jobs") or [])
         if i.get("company_name") and i.get("title")
     ]

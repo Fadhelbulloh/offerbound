@@ -28,4 +28,4 @@ def fetch(cfg=None):
         "eligibility": "confirmed" if i.get("remote_scope") == "global" else None,
         "salary_min": i.get("salary_min"), "salary_max": i.get("salary_max"),
         "salary_currency": "USD", "salary_period": "yearly",
-    }) for i in http.get_json(URL, params=params).get("jobs", []) if i.get("company_name") and i.get("title") and (i.get("url") or i.get("id"))]
+    }) for i in (http.get_json(URL, params=params).get("jobs") or []) if i.get("company_name") and i.get("title") and (i.get("url") or i.get("id"))]

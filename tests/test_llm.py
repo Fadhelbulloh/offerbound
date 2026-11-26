@@ -118,3 +118,21 @@ def test_ping(monkeypatch):
 def test_prompt_missing():
     with pytest.raises(FileNotFoundError):
         llm.prompt("missing")
+
+
+def test_complete_raises_on_max_tokens_finish_and_retries_400_cap(cfg, monkeypatch):
+    _stub(monkeypatch, body=_chat("cut off...", finish="max_tokens"))
+    with pytest.raises(llm.TruncatedOutput):
+        llm.complete("tailor", "p", max_tokens=6000)
+
+    seen_caps = []
+
+    def fake_post(url, **kw):
+        seen_caps.append(kw["json"]["max_tokens"])
+        if kw["json"]["max_tokens"] > 8192:
+            return _resp(400, b'{"error":"max_tokens exceeds model limit 8192"}', "Bad Request")
+        return _resp(200, _chat("full response", finish="stop"))
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    assert llm.complete("tailor", "p", max_tokens=16000) == "full response"
+    assert seen_caps == [16000, 8192]

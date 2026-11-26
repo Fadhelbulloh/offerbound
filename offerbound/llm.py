@@ -93,6 +93,8 @@ def _request(cfg_llm: dict, messages: list, max_tokens: int, temperature: float)
         headers={"Authorization": f"Bearer {key}"},
         timeout=TIMEOUT,
     )
+    if r.status_code == 400 and "max_tokens" in (r.text or "").lower() and max_tokens > 8192:
+        return _request(cfg_llm, messages, 8192, temperature)
     if not r.ok:
         raise LLMError(f"{r.status_code} {r.reason}: {_redact(r.text[:200], key)}")
     try:
@@ -108,7 +110,7 @@ def complete(feature: str, prompt: str, system: str | None = None, max_tokens: i
     check_cancel()
     cfg_llm = config.llm_for(config.load(), feature)
     text, finish = _request(cfg_llm, _messages(prompt, system), max_tokens, temperature)
-    if finish == "length":
+    if (finish or "").lower() in ("length", "max_tokens"):
         raise TruncatedOutput(f"model hit max_tokens={max_tokens}")
     return strip_think(text)
 

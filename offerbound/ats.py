@@ -2,7 +2,7 @@ import datetime
 from urllib.parse import urlsplit
 
 from . import http
-from .normalize import Job, make_fingerprint, strip_html
+from .normalize import Job, html_to_markdown, make_fingerprint
 
 KINDS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable")
 
@@ -66,7 +66,7 @@ def _greenhouse(payload, company):
         yield dict(
             url=item.get("absolute_url"), company=company, title=item.get("title"),
             location=_location_text(item.get("location")),
-            description=strip_html(item.get("content")),
+            description=html_to_markdown(item.get("content")),
             posted_at=item.get("updated_at") or item.get("first_published"),
         )
 
@@ -76,7 +76,7 @@ def _lever(payload, company):
         yield dict(
             url=item.get("hostedUrl") or item.get("applyUrl"), company=company, title=item.get("text"),
             location=cats.get("location"), remote_type=cats.get("commitment"),
-            description=strip_html(item.get("descriptionPlain") or item.get("description")),
+            description=html_to_markdown(item.get("descriptionPlain") or item.get("description")),
             posted_at=_ms_to_iso(item.get("createdAt")),
         )
 
@@ -86,7 +86,7 @@ def _ashby(payload, company):
             url=item.get("jobUrl") or item.get("applyUrl"), company=payload.get("name") or company,
             title=item.get("title"), location=_location_text(item.get("location")),
             remote_type="remote" if item.get("isRemote") else None,
-            description=strip_html(item.get("descriptionPlain") or item.get("descriptionHtml")),
+            description=html_to_markdown(item.get("descriptionPlain") or item.get("descriptionHtml")),
             posted_at=item.get("publishedAt"),
         )
 
@@ -96,7 +96,7 @@ def _workable(payload, company):
             url=item.get("url") or item.get("shortlink"), company=payload.get("name") or company,
             title=item.get("title"), location=_location_text(item.get("location")),
             remote_type="remote" if item.get("telecommuting") else None,
-            description=strip_html(item.get("description")),
+            description=html_to_markdown(item.get("description")),
             posted_at=item.get("published_on") or item.get("created_at"),
         )
 

@@ -51,6 +51,72 @@ class _TextParser(HTMLParser):
         self.parts.append(" ")
 
 
+_HSPACE_RE = re.compile(r"[^\S\n]+")
+_BLANK_RE = re.compile(r"\n{3,}")
+_HTML_TAG_RE = re.compile(r"<[a-zA-Z!/][^>]*>")
+
+
+class _MarkdownParser(HTMLParser):
+    _HEADINGS = frozenset(("h1", "h2", "h3", "h4"))
+    _BLOCKS = frozenset(("p", "div", "section", "article", "header", "footer", "ul", "ol", "table", "tr", "blockquote"))
+    _SKIP = frozenset(("script", "style"))
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t in self._SKIP:
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        if t in self._HEADINGS:
+            self.parts.append("\n\n## ")
+        elif t == "li":
+            self.parts.append("\n- ")
+        elif t == "br":
+            self.parts.append("\n")
+        elif t in self._BLOCKS:
+            self.parts.append("\n\n")
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in self._SKIP:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if self._skip_depth:
+            return
+        if t in self._HEADINGS or t in self._BLOCKS:
+            self.parts.append("\n\n")
+        elif t == "li":
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip_depth:
+            self.parts.append(data)
+
+
+def html_to_markdown(text):
+    if not text:
+        return ""
+    raw = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    if _HTML_TAG_RE.search(raw):
+        parser = _MarkdownParser()
+        parser.feed(raw)
+        parser.close()
+        raw = "".join(parser.parts)
+    lines = [_HSPACE_RE.sub(" ", ln).strip() for ln in raw.split("\n")]
+    out = []
+    for ln in lines:
+        if ln in ("##", "-"):
+            continue
+        out.append(ln)
+    return _BLANK_RE.sub("\n\n", "\n".join(out)).strip()
+
+
 def strip_html(text):
     if not text:
         return ""
@@ -97,7 +163,7 @@ def normalize(raw):
         source_url=raw.get("source_url") or None,
         location=(raw.get("location") or "").strip() or None,
         remote_type=raw.get("remote_type") or None,
-        description=strip_html(raw.get("description")) or None,
+        description=html_to_markdown(raw.get("description")) or None,
         posted_at=raw.get("posted_at") or None,
         lane=raw.get("lane") or None,
         eligibility=raw.get("eligibility") or None,

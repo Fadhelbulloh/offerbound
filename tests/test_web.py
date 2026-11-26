@@ -544,3 +544,50 @@ def test_redesigned_pages_have_no_double_sidebar_or_nested_cards(srv, conn, rank
 
     fin_html = get(srv, "/onboarding/8").body
     assert '<div class="card">' not in fin_html
+
+
+def test_job_detail_status_pill_markdown_desc_and_inline_qa(srv, conn, cfg):
+    desc = (
+        "Acme builds distributed systems for global logistics. "
+        "About the Role: Design Go microservices and own reliability. "
+        "Requirements: • 5+ years in Go • Kafka & PostgreSQL. "
+        "Contact hiring@acme.io. <script>alert(1)</script>"
+    )
+    jid = _seed(conn, company="Acme Robotics", title="Senior Go Engineer", description=desc)
+    db.set_rank(conn, jid, 91, "Strong match", "relocation", "confirmed", "")
+    db.set_status(conn, jid, "screening")
+
+    html = get(srv, f"/job/{jid}").body
+    # Visual status pill & stage border
+    assert 'class="status-pill status-screening" data-job-status="screening"' in html
+    assert 'class="detail-main stage-screening"' in html
+    # Structured Markdown JD + XSS safe
+    assert 'class="desc-md"' in html
+    assert "<h4>About the Role</h4>" in html and "<h4>Requirements</h4>" in html
+    assert "<li>5+ years in Go</li>" in html
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    # Pre-filled questions in textarea
+    assert "Why do you want to join Acme Robotics as a Senior Go Engineer?" in html
+    assert "Send application email to hiring@acme.io" in html
+
+    # Saved Q&A renders inline with copy button and hides qa.json from Generated Documents
+    out_dir = paths.file("out", str(jid))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "qa.html").write_text("<html></html>", encoding="utf-8")
+    (out_dir / "qa.json").write_text(json.dumps({
+        "question_text": "Why Acme?",
+        "questions": ["Why Acme?"],
+        "answers": ["Strong distributed systems team."],
+        "estimate": {"currency": "EUR", "low": 80000, "high": 95000, "period": "year"},
+        "email": {"to": ["hiring@acme.io"], "subject": "Application", "body": "Hello team"},
+        "updated_at": "2026-11-26T10:00:00+00:00",
+    }), encoding="utf-8")
+    html2 = get(srv, f"/job/{jid}").body
+    assert 'class="qa-results"' in html2 and "Strong distributed systems team." in html2
+    assert 'data-copy-text="Strong distributed systems team."' in html2
+    assert "EUR 80,000" in html2 and "Email Draft" in html2 and "Regenerate Answers" in html2
+    assert "qa.json" not in html2
+
+    # Onboarding step 2 renders interactive country combobox
+    step2 = get(srv, "/onboarding/2").body
+    assert "data-country-combo" in step2 and 'class="country-toggle"' in step2 and 'class="country-menu"' in step2

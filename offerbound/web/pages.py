@@ -1,9 +1,12 @@
 import json
+import re
 from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urlencode, urlparse
 
-from .. import config, db, paths
+import markdown
+
+from .. import config, db, paths, qa
 from ..sources import SOURCES
 
 _LANES = {"remote": "Global Remote", "relocation": "Relocation", "local": "Local"}
@@ -12,6 +15,14 @@ _ELIG = {
     "likely": ("Likely", "chip-warn"),
     "unclear": ("Unclear", "chip-muted"),
     "ineligible": ("Ineligible", "chip-err"),
+}
+_STATUS_BADGE = {
+    "new": ("New", "status-new"),
+    "shortlist": ("Shortlisted", "status-shortlist"),
+    "applied": ("Applied", "status-applied"),
+    "screening": ("Screening", "status-screening"),
+    "offer": ("Offer", "status-offer"),
+    "rejected": ("Rejected", "status-rejected"),
 }
 _NAV = (
     ("digest", "Digest", "/"),
@@ -195,6 +206,115 @@ function selectJob(row){
   }
   if(row.dataset.seen==='0'){sendSeen(id,true,null);}
 }
+function copyText(text,btn){
+  var done=function(){
+    if(btn){
+      var old=btn.dataset.copyLabel||btn.textContent;
+      btn.dataset.copyLabel=old;
+      btn.textContent='Copied ✓';
+      setTimeout(function(){btn.textContent=old;},1400);
+    }
+    announce('Copied to clipboard.','is-ok');
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(function(){announce('Could not copy to clipboard.','is-err');});
+    return;
+  }
+  var ta=document.createElement('textarea');
+  ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');done();}catch(e){announce('Could not copy to clipboard.','is-err');}
+  ta.remove();
+}
+var countryCache=null;
+function countryList(){
+  if(countryCache)return countryCache;
+  var dl=document.getElementById('ob-countries');
+  if(!dl||!dl.querySelectorAll)return [];
+  countryCache=Array.prototype.map.call(dl.querySelectorAll('option'),function(o){return o.value;}).filter(Boolean);
+  return countryCache;
+}
+function closeCountryMenus(except){
+  qsa('[data-country-combo]').forEach(function(box){
+    if(box===except)return;
+    var menu=box.querySelector('.country-menu');
+    var inp=box.querySelector('input');
+    if(menu)menu.hidden=true;
+    if(inp)inp.setAttribute('aria-expanded','false');
+  });
+}
+function openCountryMenu(box,showAll){
+  var inp=box.querySelector('input');
+  var menu=box.querySelector('.country-menu');
+  if(!inp||!menu)return;
+  if(inp.hasAttribute('list'))inp.removeAttribute('list');
+  var all=countryList();
+  if(!all.length)return;
+  closeCountryMenus(box);
+  var q=showAll?'':String(inp.value||'').trim().toLowerCase();
+  var starts=[],contains=[];
+  all.forEach(function(c){
+    var lc=c.toLowerCase();
+    if(!q){starts.push(c);}
+    else if(lc.indexOf(q)===0){starts.push(c);}
+    else if(lc.indexOf(q)!==-1){contains.push(c);}
+  });
+  var matches=starts.concat(contains).slice(0,40);
+  menu.textContent='';
+  if(!matches.length){
+    var empty=document.createElement('li');
+    empty.className='country-empty';
+    empty.textContent='No matching country';
+    menu.appendChild(empty);
+  }else{
+    matches.forEach(function(c,idx){
+      var li=document.createElement('li');
+      li.className='country-opt'+(idx===0?' is-active':'');
+      li.setAttribute('role','option');
+      li.dataset.countryVal=c;
+      li.textContent=c;
+      menu.appendChild(li);
+    });
+  }
+  menu.hidden=false;
+  inp.setAttribute('aria-expanded','true');
+}
+function selectCountryOpt(box,val){
+  var inp=box.querySelector('input');
+  var menu=box.querySelector('.country-menu');
+  if(inp){inp.value=val;inp.setAttribute('aria-expanded','false');}
+  if(menu)menu.hidden=true;
+}
+document.addEventListener('focusin',function(e){
+  if(!e.target||!e.target.closest)return;
+  var box=e.target.closest('[data-country-combo]');
+  if(box&&e.target.tagName==='INPUT'){openCountryMenu(box,false);}
+});
+document.addEventListener('input',function(e){
+  if(!e.target||!e.target.closest)return;
+  var box=e.target.closest('[data-country-combo]');
+  if(box&&e.target.tagName==='INPUT'){openCountryMenu(box,false);}
+});
+document.addEventListener('mousedown',function(e){
+  if(!e.target||!e.target.closest)return;
+  var opt=e.target.closest('.country-opt');
+  if(opt){
+    e.preventDefault();
+    var box=opt.closest('[data-country-combo]');
+    if(box)selectCountryOpt(box,opt.dataset.countryVal||opt.textContent);
+    return;
+  }
+  var tog=e.target.closest('.country-toggle');
+  if(tog){
+    e.preventDefault();
+    var cbox=tog.closest('[data-country-combo]');
+    var menu=cbox&&cbox.querySelector('.country-menu');
+    if(menu&&!menu.hidden){closeCountryMenus(null);}
+    else if(cbox){var inp=cbox.querySelector('input');if(inp)inp.focus();openCountryMenu(cbox,true);}
+    return;
+  }
+  if(!e.target.closest('[data-country-combo]')){closeCountryMenus(null);}
+});
 function poll(id,b,old,api,body){
   fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
     if(t.state==='done'){
@@ -202,6 +322,11 @@ function poll(id,b,old,api,body){
       if(api==='/api/tailor'&&location.pathname.indexOf('/job/')!==0){
         if(b){b.disabled=false;b.textContent='Tailored ✓';}
         announce('Tailored documents ready:','is-ok',doneLinks(t.result,body&&body.id));
+        return;
+      }
+      if(api==='/api/qa'&&location.pathname.indexOf('/job/')===0){
+        location.hash='qa-section';
+        location.reload();
         return;
       }
       location.reload();
@@ -307,13 +432,36 @@ document.addEventListener('click',function(e){
     announce('Filled '+p.textContent.replace(/^Use\\s+/,'')+' defaults. Add your API key and save.','is-ok');
     return;
   }
+  var copyBtn=e.target.closest('[data-copy-text]');
+  if(copyBtn){copyText(copyBtn.dataset.copyText||'',copyBtn);return;}
   var b=e.target.closest('button[data-api]');
   if(!b)return;
   if(b.dataset.confirm&&!window.confirm(b.dataset.confirm))return;
   call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b);
 });
 document.addEventListener('keydown',function(e){
-  if(e.key==='Escape'){setDrawer(false);return;}
+  var cbox=e.target&&e.target.closest&&e.target.closest('[data-country-combo]');
+  if(cbox&&e.target.tagName==='INPUT'){
+    var menu=cbox.querySelector('.country-menu');
+    if(e.key==='Escape'){closeCountryMenus(null);return;}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      if(menu&&menu.hidden)openCountryMenu(cbox,false);
+      var opts=menu?Array.prototype.slice.call(menu.querySelectorAll('.country-opt')):[];
+      if(!opts.length)return;
+      var cur=opts.findIndex(function(o){return o.classList.contains('is-active');});
+      var nxt=cur<0?0:(cur+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length;
+      opts.forEach(function(o,i){o.classList.toggle('is-active',i===nxt);});
+      if(opts[nxt]&&opts[nxt].scrollIntoView)opts[nxt].scrollIntoView({block:'nearest'});
+      return;
+    }
+    if(e.key==='Enter'&&menu&&!menu.hidden){
+      var act=menu.querySelector('.country-opt.is-active');
+      if(act){e.preventDefault();selectCountryOpt(cbox,act.dataset.countryVal||act.textContent);return;}
+    }
+    return;
+  }
+  if(e.key==='Escape'){setDrawer(false);closeCountryMenus(null);return;}
   var tag=e.target&&e.target.tagName;
   if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||e.metaKey||e.ctrlKey||e.altKey)return;
   if(e.key==='j'||e.key==='k'||e.key==='ArrowDown'||e.key==='ArrowUp'){
@@ -540,6 +688,113 @@ def _score_pill(score, full=False):
     cls = " is-fire" if score >= 85 else (" is-good" if score >= 75 else "")
     suffix = " / 100" if full else ""
     return f'<span class="score-pill{cls} tnum">{score}{suffix}</span>'
+
+
+def _status_badge(status):
+    key = (status or "new").lower()
+    label, cls = _STATUS_BADGE.get(key, (key.title(), "status-new"))
+    return f'<span class="status-pill {cls}" data-job-status="{_a(key)}"><span class="status-dot" aria-hidden="true"></span>{_e(label)}</span>'
+
+
+_JD_HEADINGS = (
+    "About the Role", "About the Company", "About the Team", "About Us",
+    "The Role", "The Opportunity", "Role Overview", "Job Summary", "Position Summary",
+    "What You'll Do", "What You Will Do", "What you'll do", "Your Role",
+    "Key Responsibilities", "Core Responsibilities", "Your Responsibilities", "Responsibilities",
+    "What You'll Bring", "What You Bring", "What you'll bring", "What We're Looking For", "Who You Are",
+    "Minimum Qualifications", "Basic Qualifications", "Preferred Qualifications", "Qualifications",
+    "Requirements", "Required Skills", "Must-Have", "Must Have",
+    "Nice to Have", "Nice-to-Have", "Bonus Points", "Preferred Skills",
+    "Tech Stack", "Technology Stack", "Our Tech Stack", "Our Stack",
+    "Benefits & Perks", "What We Offer", "Benefits", "Perks", "Compensation", "Salary & Benefits",
+    "How to Apply", "Interview Process", "Hiring Process", "Why Join Us", "Equal Opportunity",
+)
+_JD_HEADING_RE = re.compile(
+    r"(^|[.!?:)]\s+)(" + "|".join(re.escape(h) for h in _JD_HEADINGS) + r")(?::\s*|\s+(?=[A-Z0-9]))"
+)
+_BULLET_GLYPH_RE = re.compile(r"\s*[•▪◦●]\s+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_MD_H123_RE = re.compile(r"^(#{1,3})\s+", re.MULTILINE)
+
+
+def _structure_flat_description(text):
+    t = _BULLET_GLYPH_RE.sub("\n- ", text)
+    t = _JD_HEADING_RE.sub(lambda m: f"{m.group(1).rstrip()}\n\n#### {m.group(2)}\n\n", t)
+    chunks = []
+    for block in re.split(r"\n{2,}", t):
+        block = block.strip()
+        if not block:
+            continue
+        if block.startswith("#### ") or "\n- " in block or block.startswith("- ") or len(block) <= 440:
+            chunks.append(block)
+            continue
+        sentences = _SENTENCE_SPLIT_RE.split(block)
+        if len(sentences) <= 3:
+            chunks.append(block)
+            continue
+        for i in range(0, len(sentences), 3):
+            chunks.append(" ".join(sentences[i:i + 3]))
+    return "\n\n".join(chunks)
+
+
+def _format_description(text):
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw:
+        return '<p class="meta">(No description text stored)</p>'
+    if "\n" not in raw:
+        raw = _structure_flat_description(raw)
+    safe = escape(raw, quote=False)
+    safe = _MD_H123_RE.sub("#### ", safe)
+    return markdown.markdown(safe, extensions=["nl2br", "sane_lists"])
+
+
+def _render_qa_inline(saved, qa_url=""):
+    if not saved or not saved.get("questions"):
+        return ""
+    parts = []
+    est = saved.get("estimate")
+    if est:
+        period = {"year": "year", "month": "month", "hour": "hour"}.get(est.get("period"), est.get("period") or "year")
+        low = format(est["low"], ",") if isinstance(est.get("low"), (int, float)) else str(est.get("low") or "")
+        high = format(est["high"], ",") if isinstance(est.get("high"), (int, float)) else str(est.get("high") or "")
+        parts.append(
+            '<div class="qa-estimate">'
+            f'<strong>Salary estimate (model, not from posting):</strong> '
+            f'<span class="tnum">{_e(est.get("currency", ""))} {_e(low)} – {_e(high)} / {_e(period)}</span>'
+            '</div>'
+        )
+    cards = []
+    for i, (q, a) in enumerate(zip(saved.get("questions") or [], saved.get("answers") or []), 1):
+        cards.append(
+            '<article class="qa-card">'
+            f'<div class="qa-card-head"><span class="qa-q">{i}. {_e(q)}</span>'
+            f'<button type="button" class="btn-sm qa-copy" data-copy-text="{_a(a)}">Copy</button></div>'
+            f'<p class="qa-a">{_e(a)}</p>'
+            '</article>'
+        )
+    parts.append('<div class="qa-list">' + "".join(cards) + '</div>')
+    email = saved.get("email")
+    if email:
+        to_txt = ", ".join(email.get("to") or []) or "(no address found)"
+        subj = email.get("subject") or ""
+        body = email.get("body") or ""
+        full_copy = f"To: {to_txt}\nSubject: {subj}\n\n{body}"
+        parts.append(
+            '<div class="qa-email">'
+            '<div class="qa-card-head"><strong>Email Draft</strong>'
+            f'<button type="button" class="btn-sm qa-copy" data-copy-text="{_a(full_copy)}">Copy Email</button></div>'
+            '<p class="meta">Attach your tailored CV and cover letter PDFs before sending.</p>'
+            f'<dl class="qa-email-meta"><dt>To</dt><dd>{_e(to_txt)}</dd><dt>Subject</dt><dd>{_e(subj)}</dd></dl>'
+            f'<pre class="qa-email-body">{_e(body)}</pre>'
+            '</div>'
+        )
+    foot_bits = []
+    if saved.get("updated_at"):
+        foot_bits.append(f'<span class="meta tnum">Updated {local_time(saved["updated_at"])}</span>')
+    if qa_url:
+        foot_bits.append(f'<a class="meta" href="{_a(qa_url)}" target="_blank" rel="noopener">Open print view ↗</a>')
+    foot = f'<div class="qa-foot">{" · ".join(foot_bits)}</div>' if foot_bits else ""
+    return f'<div class="qa-results">{"".join(parts)}{foot}</div>'
 
 
 def _seen_bar(row, now=None):
@@ -803,7 +1058,8 @@ def _inbox_detail(row, cfg, selected_id, now):
     return (
         f'<article class="inbox-detail" data-job-panel="{row["id"]}"{hidden}>'
         f'<div class="detail-head"><div><h2><a href="/job/{row["id"]}">{_e(row["title"])}</a></h2>'
-        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>{_score_pill(row["score"], full=True)}</div>'
+        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>'
+        f'<div class="detail-head-badges">{_status_badge(row["status"])}{_score_pill(row["score"], full=True)}</div></div>'
         f'{_seen_bar(row, now=now)}{unavail_html}'
         f'<dl class="fact-strip tnum">'
         f'<div><dt>Timing</dt><dd title="{_a(stamp_full)}">{_e(stamp_short or "Unknown")}</dd></div>'
@@ -926,7 +1182,7 @@ def _job_row(row, cfg=None, applied_page=False):
         f'<div class="job-row-head"><div class="job-row-title-wrap">'
         f'<span class="unseen-dot" aria-hidden="true"></span>'
         f'<a class="job-row-title" href="/job/{row["id"]}">{_e(row["title"])}</a></div>'
-        f'{_score_pill(row["score"])}</div>'
+        f'<div class="detail-head-badges">{_status_badge(row["status"])}{_score_pill(row["score"])}</div></div>'
         f'<div class="job-row-co">{_e(row["company"])}{loc}</div>'
         f'{_chips(row)}{reason}{evidence}'
         f'<div class="job-row-foot"><div class="tags tnum">{" · ".join(tags)}</div>'
@@ -1048,14 +1304,20 @@ def _file_label(url):
     return _FILE_LABELS.get(name, name)
 
 
-def job(row, cfg=None, token="", files=(), nav=None):
+def job(row, cfg=None, token="", files=(), nav=None, qa_data=None):
     now = datetime.now().astimezone()
     notes = json.loads(row["notes"] or "[]")
     notes_html = "".join(f'<li><span class="meta tnum">{local_time(n["at"])}</span> {_e(n["text"])}</li>' for n in notes)
+    doc_files = [u for u in files if not u.endswith("/qa.html")]
+    qa_url = next((u for u in files if u.endswith("/qa.html")), "")
     files_html = "".join(
         f'<li><a href="{_a(u)}" target="_blank" rel="noopener">{_e(_file_label(u))}</a></li>'
-        for u in files
+        for u in doc_files
     )
+    saved_qa = qa_data if qa_data is not None else qa.load_saved(row["id"])
+    prefill_q = (saved_qa or {}).get("question_text") or "\n".join(qa.default_questions(row, cfg))
+    qa_inline_html = _render_qa_inline(saved_qa, qa_url=qa_url)
+    qa_btn_label = "Regenerate Answers" if (saved_qa and saved_qa.get("questions")) else "Generate Answers"
     stamp_short, stamp_full = job_stamp(row, now=now)
     loc = f' · {_e(row["location"])}' if row["location"] else ""
     elig = (row["eligibility"] or "").lower()
@@ -1070,6 +1332,8 @@ def job(row, cfg=None, token="", files=(), nav=None):
     unavail_html = f'<p class="chip chip-err">{_e(unavail)}</p>' if unavail else ""
     reason_html = f'<section class="detail-section"><h3>Match summary</h3><p class="detail-why">{_e(row["reason"])}</p></section>' if row["reason"] else ""
     ev_html = f'<blockquote class="evidence-quote"><strong>Evidence:</strong> {_e(row["evidence"])}</blockquote>' if row["evidence"] else ""
+    stage_cls = f' stage-{row["status"]}' if row["status"] in ("shortlist", "applied", "screening", "offer", "rejected") else ""
+    status_badge = _status_badge(row["status"])
 
     actions = [_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "btn-dark")]
     if row["url"]:
@@ -1077,29 +1341,32 @@ def job(row, cfg=None, token="", files=(), nav=None):
     actions += _status_buttons(row, db.STATUSES)
 
     main_col = (
-        '<div class="detail-main">'
+        f'<div class="detail-main{stage_cls}">'
         f'<div class="detail-head"><div><h2>{_e(row["title"])}</h2>'
-        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>{_score_pill(row["score"], full=True)}</div>'
+        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>'
+        f'<div class="detail-head-badges">{status_badge}{_score_pill(row["score"], full=True)}</div></div>'
         f'{_seen_bar(row, now=now)}{unavail_html}'
         f'<dl class="fact-strip tnum">'
         f'<div><dt>Timing</dt><dd title="{_a(stamp_full)}">{_e(stamp_short or "Unknown")}</dd></div>'
         f'<div><dt>Salary</dt><dd>{sal_val}</dd></div>'
         f'<div><dt>Visa &amp; Setup</dt><dd>{visa_val}</dd></div>'
-        f'<div><dt>Source</dt><dd>{_via_html(row, cfg)} <span class="meta">#{row["id"]} · {_e(row["status"])}</span></dd></div>'
+        f'<div><dt>Source</dt><dd>{_via_html(row, cfg)} <span class="meta">#{row["id"]}</span></dd></div>'
         f'</dl>'
         f'<div class="detail-actions">{"".join(actions)}</div>'
         f'{reason_html}{ev_html}'
-        f'<section class="detail-section"><h3>Job Description</h3><pre class="desc">{_e(row["description"]) or "(No description text stored)"}</pre></section>'
+        f'<section class="detail-section"><h3>Job Description</h3><div class="desc-md">{_format_description(row["description"])}</div></section>'
         '</div>'
     )
     side_col = (
         '<aside class="detail-side">'
-        f'<section class="side-section"><h3>Generated Documents</h3><ul class="file-list">{files_html or "<li class=\"meta\">No documents generated yet. Click Tailor CV or generate Q&amp;A answers below.</li>"}</ul></section>'
-        '<section class="side-section"><h3>Application Questions &amp; Email Draft</h3>'
+        f'<section class="side-section"><h3>Generated Documents</h3><ul class="file-list">{files_html or "<li class=\"meta\">No CV or cover letter generated yet. Click Tailor CV to generate them.</li>"}</ul></section>'
+        '<section class="side-section qa-section" id="qa-section"><h3>Application Questions &amp; Email Draft</h3>'
+        '<p class="meta qa-hint">Suggested questions are pre-filled below. Edit, add, or remove lines (or include a hiring email address), then click generate.</p>'
         f'<form data-api="/api/qa"><input type="hidden" name="id" value="{row["id"]}">'
-        '<label>Paste application form questions (one per line, optionally include hiring email address to draft an email)'
-        '<textarea name="questions" rows="5" required placeholder="Why do you want to work here?\nWhat is your expected annual salary?\nSend to careers@company.com…"></textarea></label>'
-        '<button type="submit" class="btn-primary">Generate Answers</button></form></section>'
+        '<label>Questions (one per line)'
+        f'<textarea name="questions" rows="5" required>{_e(prefill_q)}</textarea></label>'
+        f'<div class="qa-form-actions"><button type="submit" class="btn-primary">{qa_btn_label}</button></div></form>'
+        f'{qa_inline_html}</section>'
         f'<section class="side-section"><h3>Notes</h3><ul class="notes">{notes_html or "<li class=\"meta\">No notes yet.</li>"}</ul>'
         f'<form data-api="/api/note"><input type="hidden" name="id" value="{row["id"]}">'
         '<label>Add private note<textarea name="text" rows="2" required placeholder="Recruiter screen scheduled, referral name, follow-up date…"></textarea></label>'
@@ -1108,7 +1375,7 @@ def job(row, cfg=None, token="", files=(), nav=None):
     )
     topbar = (
         '<header class="page-topbar">'
-        f'<div class="topbar-left"><h1>{_e(row["company"])}</h1><span class="topbar-sub">{_e(row["title"])}</span></div>'
+        f'<div class="topbar-left"><h1>{_e(row["company"])}</h1>{status_badge}<span class="topbar-sub">{_e(row["title"])}</span></div>'
         '<div class="topbar-right"><a class="btn-ghost" href="/">← Digest</a><a class="btn-sec" href="/all">All Jobs</a></div></header>'
     )
     return layout(f"job {row['id']}", f'<div class="detail-layout">{main_col}{side_col}</div>', token,
@@ -1218,9 +1485,14 @@ def source_keys(cfg, name, mod, embedded=False):
         f'<input type="password" name="{_a(name + "_" + field if embedded else field)}" autocomplete="off" value="" placeholder="Leave blank to keep stored key"></label>'
         for field in fields
     )
-    link = terms + f' <a href="{_a(mod.KEY_URL)}" target="_blank" rel="noopener">Get an API key</a>'
+    key_link = f'<a href="{_a(mod.KEY_URL)}" target="_blank" rel="noopener">Get an API key ↗</a>'
     if embedded:
-        return f'<div data-source-key-fields class="source-key-fields">{link}{inputs}<button type="button" data-source-keys="{_a(name)}" class="btn-sm">Save key</button></div>'
+        return (
+            '<div data-source-key-fields class="source-key-fields">'
+            f'<div class="source-key-head"><strong>{_e(mod.LABEL)} API credentials</strong>{key_link}</div>'
+            f'{inputs}<button type="button" data-source-keys="{_a(name)}" class="btn-sm">Save key</button></div>'
+        )
+    link = terms + " " + key_link
     return (f'{link}<form data-api="/api/source/keys" class="source-key-form"><input type="hidden" name="name" value="{_a(name)}">'
             f'{inputs}<button type="submit" class="btn-sm">Save</button></form>')
 

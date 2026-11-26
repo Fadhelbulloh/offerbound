@@ -1,4 +1,6 @@
+import json
 import re
+from datetime import datetime, timezone
 from html import escape
 
 import markdown
@@ -100,32 +102,44 @@ def parse_answers(payload, count):
 
 
 _QA_CSS = """
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --subtle: #eceef2;
+  --ink: #121316; --ink-2: #484d58; --muted: #5a606c;
+  --line: #e2e5eb; --accent: #c9431d; --warn-bg: #fef3e2; --warn-border: #d9822b; --warn-ink: #8a4b08;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0d10; --panel: #14161a; --subtle: #1b1e24;
+    --ink: #f2f3f5; --ink-2: #b4b9c4; --muted: #8b919e;
+    --line: #232730; --accent: #f0653c; --warn-bg: #2a2012; --warn-border: #b86f1c; --warn-ink: #f6c478;
+  }
+}
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; overflow-x: clip; }
 body {
-  background: #1a1e1d; color: #edf2f0;
+  background: var(--bg); color: var(--ink);
   font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  padding: 1.5rem 1rem 3.5rem;
+  padding: 2rem 1.25rem 3.5rem;
 }
 main { max-width: 780px; margin: 0 auto; min-width: 0; overflow-wrap: anywhere; }
-h1 { font-size: 1.3rem; line-height: 1.3; margin: 0 0 .25rem; letter-spacing: -.015em; }
-h1 + p { color: #b7c6c0; font-size: .92rem; margin: 0 0 1.25rem; }
+h1 { font-size: 1.35rem; line-height: 1.3; margin: 0 0 .25rem; letter-spacing: -.02em; }
+h1 + p { color: var(--muted); font-size: .92rem; margin: 0 0 1.4rem; }
 h2 {
-  font-size: .96rem; color: #83dfb6; margin: 1.35rem 0 .5rem; padding-top: .95rem;
-  border-top: 1px solid #333e3a; line-height: 1.4;
+  font-size: .98rem; color: var(--accent); margin: 1.35rem 0 .5rem; padding-top: 1rem;
+  border-top: 1px solid var(--line); line-height: 1.4;
 }
 blockquote {
-  margin: 0 0 1.1rem; padding: .65rem .85rem; background: #2a2818;
-  border: 1px solid #8f7d34; border-radius: 6px; color: #ebd07f; font-size: .88rem;
+  margin: 0 0 1.15rem; padding: .7rem .95rem; background: var(--warn-bg);
+  border: 1px solid var(--warn-border); border-radius: 8px; color: var(--warn-ink); font-size: .88rem;
 }
 blockquote p { margin: 0; }
-p, li { color: #edf2f0; margin: 0 0 .65rem; }
+p, li { color: var(--ink); margin: 0 0 .65rem; }
 h2 + p {
-  background: #222826; border: 1px solid #53655e; border-radius: 8px; padding: .75rem .9rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .85rem 1rem;
 }
 ul { padding-left: 1.25rem; margin: 0 0 .75rem; }
 pre {
-  background: #171b1a; border: 1px solid #70847d; border-radius: 8px; padding: .85rem;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; padding: .9rem;
   white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: .86rem; line-height: 1.55; max-width: 100%;
 }
 @media print {
@@ -135,6 +149,38 @@ pre {
   blockquote, h2 + p, pre { background: #fff; color: #111; border-color: #999; }
 }
 """.strip()
+
+
+def default_questions(job, cfg=None):
+    company = (job["company"] or "this company").strip()
+    title = (job["title"] or "this role").strip()
+    profile = (cfg or {}).get("profile") or {}
+    questions = [
+        f"Why do you want to join {company} as a {title}?",
+        "What relevant experience makes you a strong fit for this role?",
+        "What is your expected annual salary?",
+    ]
+    lane = job["lane"] if "lane" in job.keys() else None
+    if profile.get("needs_sponsorship") or lane == "relocation":
+        questions.append("Do you require visa sponsorship or relocation support?")
+    if profile.get("notice_period"):
+        questions.append("What is your notice period and earliest start date?")
+    desc = job["description"] if "description" in job.keys() else ""
+    addrs = email_draft.extract_recipients(desc or "")
+    if addrs:
+        questions.append(f"Send application email to {addrs[0]}")
+    return questions
+
+
+def load_saved(job_id):
+    p = paths.file("out", str(job_id), "qa.json")
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def render(job, questions, answers, est, email):
@@ -153,7 +199,7 @@ def render(job, questions, answers, est, email):
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta name="theme-color" content="#1a1e1d">'
+        '<meta name="theme-color" content="#f4f5f7">'
         f"<title>Application Q&amp;A: {title_txt}</title><style>{_QA_CSS}</style></head>"
         f"<body><main>{body}</main></body></html>"
     )
@@ -183,4 +229,15 @@ def run(conn, cfg, job_id, question_text):
     path = paths.file("out", str(job_id), "qa.html")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(job, questions, answers, est, email), encoding="utf-8")
+    paths.file("out", str(job_id), "qa.json").write_text(
+        json.dumps({
+            "question_text": question_text.strip(),
+            "questions": questions,
+            "answers": answers,
+            "estimate": est,
+            "email": email,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }),
+        encoding="utf-8",
+    )
     return {"questions": questions, "answers": answers, "estimate": est, "email": email, "path": path}

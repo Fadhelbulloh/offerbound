@@ -22,7 +22,7 @@ def fetch(cfg=None):
     query = " ".join((prefs.get("roles") or [])[:1] + (prefs.get("keywords") or [])) or "software engineer"
     data = http.get_json(URL, params={"resultsToTake": 20, "keywords": query}, auth=(key, ""))
     jobs = []
-    for i in data.get("results", []):
+    for i in (data.get("results") or []):
         if not (i.get("employerName") and i.get("jobTitle") and i.get("jobUrl")):
             continue
         try:

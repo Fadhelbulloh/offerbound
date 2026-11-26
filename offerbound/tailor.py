@@ -41,10 +41,14 @@ def generate(kind, job, cv, extra_instruction=None):
     prompt = _fill(llm.prompt(f"tailor_{kind}"), job, cv)
     if extra_instruction:
         prompt += "\n\n" + extra_instruction
-    return _strip_fence(llm.complete("tailor", prompt, system=_SYSTEM, max_tokens=6000, temperature=0.4))
+    return _strip_fence(llm.complete("tailor", prompt, system=_SYSTEM, max_tokens=16000, temperature=0.4))
 
 def generate_checked(kind, job, cv):
     text = generate(kind, job, cv)
+    if not text.strip():
+        text = generate(kind, job, cv, extra_instruction="Your previous response was empty. Output the complete document now.")
+        if not text.strip():
+            raise llm.BadOutput(f"model returned an empty {kind} document")
     violations = antislop.check(text, cv)
     if not violations:
         return text, []
@@ -53,8 +57,19 @@ def generate_checked(kind, job, cv):
         + "\n\nWrite it again and break none of them. Every number must appear "
         "in the SOURCE CV. Output only the document."
     )
-    text = generate(kind, job, cv, extra_instruction=retry_note)
-    return text, antislop.check(text, cv)
+    retry_text = generate(kind, job, cv, extra_instruction=retry_note)
+    if not retry_text.strip():
+        raise llm.BadOutput(f"model returned an empty {kind} document on retry")
+    return retry_text, antislop.check(retry_text, cv)
+
+def _strip_dup_name(text, name):
+    clean_name = (name or "").strip().lower()
+    if not clean_name:
+        return text
+    lines = text.splitlines()
+    if lines and lines[0].lstrip("#").strip().lower() == clean_name:
+        return "\n".join(lines[1:]).lstrip("\n")
+    return text
 
 def contact_header(profile):
     bits = [profile.get("email"), profile.get("phone"), *(profile.get("links") or ()), profile.get("location_country")]
@@ -74,7 +89,7 @@ def tailor(conn, cfg, job_id):
         outputs[kind], violations = generate_checked(kind, job, cv)
         remaining += [f"{kind}: [{v.rule}] {v.detail}" for v in violations]
     today = date.today()
-    outputs["cv"] = header + "\n\n---\n\n" + outputs["cv"]
+    outputs["cv"] = header + "\n\n---\n\n" + _strip_dup_name(outputs["cv"], profile.get("name"))
     outputs["cover"] = (
         header + "\n\n---\n\n"
         + f"{today.day} {today.strftime('%B %Y')}\n\n"

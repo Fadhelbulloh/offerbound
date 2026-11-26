@@ -45,7 +45,7 @@ def fetch(cfg=None):
         params["tag"] = terms[0][:50]
     if prefs.get("countries"):
         country = prefs["countries"][0].lower()
-        locations = _get(URL, {"get": "locations"}).get("locations", [])
+        locations = _get(URL, {"get": "locations"}).get("locations") or []
         aliases = {"united states": "usa", "united kingdom": "uk"}
         geo = next((i["geoSlug"] for i in locations if country in (i["geoName"].lower(), i["geoSlug"])), aliases.get(country))
         if geo:
@@ -56,7 +56,7 @@ def fetch(cfg=None):
         "remote_type": "remote", "description": i.get("jobDescription") or i.get("jobExcerpt"),
         "posted_at": i.get("pubDate"), "salary_min": i.get("salaryMin"), "salary_max": i.get("salaryMax"),
         "salary_currency": i.get("salaryCurrency"), "salary_period": i.get("salaryPeriod"),
-    }) for i in _get(URL, params).get("jobs", []) if i.get("companyName") and i.get("jobTitle") and i.get("url")]
+    }) for i in (_get(URL, params).get("jobs") or []) if i.get("companyName") and i.get("jobTitle") and i.get("url")]
 
 def refresh(conn):
     # One bounded status batch per pass; rotate through saved jobs without deleting application history.
@@ -70,7 +70,7 @@ def refresh(conn):
         return
     db.set_meta(conn, "jobicy_status_checked", time.time())
     data = _get(URL + "/status", {"ids": ",".join(map(str, ids.values()))})
-    statuses = {i["id"]: i.get("status") for i in data.get("jobs", [])}
+    statuses = {i["id"]: i.get("status") for i in (data.get("jobs") or [])}
     with db._lock, conn:
         conn.executemany("UPDATE jobs SET unavailable = ? WHERE id = ?", [({"active": 0, "closed": 1}.get(statuses.get(source_id), 2), jid) for jid, source_id in ids.items()])
     db.set_meta(conn, "jobicy_status_after", rows[-1]["id"])

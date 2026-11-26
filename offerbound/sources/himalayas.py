@@ -34,7 +34,7 @@ def fetch():
     jobs, seen = [], set()
     for q in QUERIES:
         for page in range(1, MAX_PAGES + 1):
-            items = http.get_json(URL, params={"q": q, "page": page}).get("jobs", [])
+            items = http.get_json(URL, params={"q": q, "page": page}).get("jobs") or []
             for i in items:
                 key = i.get("guid") or i.get("applicationLink")
                 if key in seen or not (i.get("companyName") and i.get("title")):

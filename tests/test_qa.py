@@ -168,4 +168,16 @@ def test_qa_html_is_complete_styled_sandbox_safe_document(conn, jid, capture_llm
     assert "overflow-wrap: anywhere" in html
     assert "<script" not in html.lower()
     assert "<img src=x" not in html and "&lt;img src=x onerror=1&gt;" in html
+    saved = qa.load_saved(jid)
+    assert saved is not None and saved["questions"] == ["Expected salary?"] and saved["question_text"] == "Expected salary?"
+    assert "#1a1e1d" not in html
+
+
+def test_default_questions_prefills_role_and_email(conn, jid):
+    job = db.get_job(conn, jid)
+    qs = qa.default_questions(job, CFG)
+    assert any("Acme & Co" in q and "Backend <Engineer>" in q for q in qs)
+    assert any("salary" in q.lower() for q in qs)
+    assert any("notice period" in q.lower() for q in qs)
+    assert any("jobs@acme.io" in q for q in qs)
 

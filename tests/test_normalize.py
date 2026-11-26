@@ -95,3 +95,13 @@ def test_dedupe_keeps_first():
 def test_epoch_iso():
     assert normalize.epoch_iso(0) == "1970-01-01T00:00:00+00:00"
     assert normalize.epoch_iso("x") is None and normalize.epoch_iso(None) is None
+
+
+def test_html_to_markdown_preserves_structure():
+    html = "<h2>About Us</h2><p>We build robots.</p><h3>Requirements</h3><ul><li>Go</li><li>Kafka</li></ul><script>alert(1)</script>"
+    md = normalize.html_to_markdown(html)
+    assert "## About Us" in md and "We build robots." in md
+    assert "## Requirements" in md and "- Go" in md and "- Kafka" in md
+    assert "alert(1)" not in md
+    job = normalize.normalize({"source": "x", "company": "Acme", "title": "Dev", "description": html})
+    assert "\n" in job.description and "- Go" in job.description

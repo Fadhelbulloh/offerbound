@@ -90,3 +90,17 @@ def test_tailor_reports_remaining_violations(conn, job_id, cv, stub_llm_seq):
     out = tailor.tailor(conn, CFG, job_id)
     assert out["violations"] == ["cv: [R-16] buzzword: robust"]
     assert out["cv"].exists()
+
+
+def test_tailor_retries_empty_output_and_strips_duplicate_name(conn, job_id, cv, stub_llm_seq):
+    calls = stub_llm_seq(["   ", "# Jane Doe\n\n## EXPERIENCE\n- Built Go services.", "Dear team, built Go services."])
+    out = tailor.tailor(conn, CFG, job_id)
+    assert len(calls) == 3
+    assert calls[0][2]["max_tokens"] == 16000
+    cv_md = (paths.file("out", f"{job_id}-acme-corp-backend-engineer") / "cv.md").read_text()
+    assert cv_md.count("# Jane Doe") == 1
+    assert "## EXPERIENCE" in cv_md
+
+    stub_llm_seq(["", "   "])
+    with pytest.raises(llm.BadOutput):
+        tailor.generate_checked("cv", {"company": "Acme"}, CV)

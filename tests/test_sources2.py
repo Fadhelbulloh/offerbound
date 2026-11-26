@@ -245,3 +245,26 @@ def test_jobicy_refresh_hides_closed_but_preserves_history(monkeypatch):
         assert "No longer available" in pages.card(db.get_job(conn, ids[0]))
     finally:
         conn.close()
+
+
+def test_sources_handle_null_list_payloads(monkeypatch):
+    from offerbound.sources import aidevboard, arbeitnow, himalayas, jobicy, reed, remotive
+    monkeypatch.setattr(http, "get_json", lambda *a, **kw: {"jobs": None, "results": None, "data": None, "locations": None})
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["sources"]["keys"]["reed"] = {"api_key": "k"}
+    assert aidevboard.fetch(cfg) == []
+    assert reed.fetch(cfg) == []
+    assert jobicy.fetch(cfg) == []
+    assert arbeitnow.fetch() == []
+    assert remotive.fetch() == []
+    assert himalayas.fetch() == []
+
+
+def test_onboarding_step5_groups_reed_api_key_inside_source_card(monkeypatch):
+    monkeypatch.setattr(onboarding, "CTX", {})
+    cfg = copy.deepcopy(config.DEFAULTS)
+    html = onboarding.sources_render(cfg, None)
+    assert 'class="source-item has-keys"' in html
+    assert "Reed API credentials" in html
+    reed_card = html.split('class="source-item has-keys"', 1)[1].split('<div class="source-item"', 1)[0].split('</fieldset>', 1)[0]
+    assert 'name="src_reed"' in reed_card and 'data-source-keys="reed"' in reed_card

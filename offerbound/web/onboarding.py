@@ -83,10 +83,23 @@ _COUNTRY_BY_LOWER = {c.lower(): c for c in filters.COUNTRY_NAMES}
 
 
 def _country_rows(name, label, values, hint=""):
+    def row(v):
+        return (
+            '<div class="row-item"><div class="country-combo" data-country-combo>'
+            f'<input type="text" name="{name}" value="{_a(v)}" placeholder="Select or type a country…" '
+            f'list="ob-countries" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="{_a(label)}">'
+            '<button type="button" class="country-toggle" aria-label="Show countries" tabindex="-1">&#9662;</button>'
+            '<ul class="country-menu" role="listbox" hidden></ul></div>'
+            '<button type="button" class="row-remove" aria-label="Remove country">&times;</button></div>'
+        )
     opts = "".join(f'<option value="{_a(c)}">' for c in filters.COUNTRY_NAMES)
     values = [_COUNTRY_BY_LOWER.get(v.lower(), v) for v in values]
-    return (_rows(name, label, values, hint, "Start typing a country…", ' list="ob-countries" autocomplete="off"', "country")
-            + f'<datalist id="ob-countries">{opts}</datalist>')
+    h = f'<small class="meta">{_e(hint)}</small>' if hint else ""
+    return (
+        f'<fieldset class="rows" data-rows><legend>{_e(label)}</legend>{"".join(row(v) for v in values or [""])}'
+        f'<template>{row("")}</template><button type="button" class="row-add">+ Add country</button>{h}</fieldset>'
+        f'<datalist id="ob-countries">{opts}</datalist>'
+    )
 
 
 def _countries(form, key):
@@ -424,12 +437,22 @@ def models_save(cfg, form):
 
 def sources_render(cfg, form):
     enabled = cfg["sources"].get("enabled", {})
-    boxes = "".join(
-        f'<a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a>'
-        + _chk(f"src_{n}", m.LABEL, f"src_{n}" in form if form else enabled.get(n, getattr(m, "DEFAULT_ENABLED", True)), m.TOS_NOTE)
-        + source_keys(cfg, n, m, embedded=True)
-        for n, m in sources.SOURCES.items()
-    )
+    items = []
+    for n, m in sources.SOURCES.items():
+        on = f"src_{n}" in form if form else enabled.get(n, getattr(m, "DEFAULT_ENABLED", True))
+        terms = (f'<a href="{_a(m.TOS_URL)}" target="_blank" rel="noopener">Terms</a>'
+                 if getattr(m, "TOS_URL", "") else "")
+        has_key_fields = bool(getattr(m, "KEY_FIELDS", ()))
+        key_block = source_keys(cfg, n, m, embedded=True) if has_key_fields else ""
+        items.append(
+            f'<div class="source-item{" has-keys" if has_key_fields else ""}">'
+            '<div class="source-item-head">'
+            f'<label class="check"><input type="checkbox" name="src_{n}"{" checked" if on else ""}> '
+            f'<span><strong>{_e(m.LABEL)}</strong> <small class="meta">{_e(m.TOS_NOTE)}</small></span></label>'
+            f'<div class="source-item-links"><a href="{_a(m.HOME)}" target="_blank" rel="noopener">Site</a>{terms}</div>'
+            f'</div>{key_block}</div>'
+        )
+    boxes = "".join(items)
     conn = CTX["server"].conn if "server" in CTX else None
     rows = db.watches(conn) if conn else []
     existing = "".join(f"<li>{_e(r['company'])} ({_e(r['kind'])}: {_e(r['board_id'])})</li>" for r in rows)

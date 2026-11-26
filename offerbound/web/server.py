@@ -51,7 +51,7 @@ def _job_files(job_id):
     if not out.exists():
         return []
     hits = [p for d in out.iterdir() if d.is_dir() and (d.name == str(job_id) or d.name.startswith(f"{job_id}-"))
-            for p in sorted(d.iterdir()) if p.is_file()]
+            for p in sorted(d.iterdir()) if p.is_file() and p.name != "qa.json"]
     return [_url(p) for p in hits]
 
 
