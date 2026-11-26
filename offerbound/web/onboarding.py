@@ -147,9 +147,20 @@ def _cv_text():
     return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
+def _ai_cleanup(text):
+    try:
+        out = llm.complete("extract", llm.prompt("cv_markdown").replace("{cv}", text), max_tokens=4096)
+    except Exception as exc:
+        return None, f"AI clean-up failed: {llm._friendly(exc)}"
+    return re.sub(r"^```\w*\n|\n```$", "", out.strip()), None
+
+
 def you_render(cfg, form):
     p = cfg["profile"]
     v = lambda k, d: _val(form, k, d)
+    ai = ('<div class="actions"><button type="submit" name="action" value="ai_cleanup">Clean up with AI</button>'
+          '<small class="meta">Sends only the CV text above to your LLM and replaces it with tidy Markdown. Nothing is saved until you click Save.</small></div>'
+          if 3 in cfg["onboarding"]["done_steps"] and _cv_text() else "")
     return (
         '<label>Upload CV file (.pdf, .md, or .txt)'
         '<input type="file" name="cv_file" accept=".md,.txt,.pdf" '
@@ -158,6 +169,7 @@ def you_render(cfg, form):
         + _ta("cv_text", "Master CV text (Markdown or plain text)", v("cv_text", _cv_text()), 14,
               "Every tailored CV and cover letter only uses facts and numbers found here.",
               "Paste your full CV or upload a file above…")
+        + ai
         + '<div class="form-grid">'
         + _inp("name", "Full name", v("name", p["name"]), placeholder="e.g. Jane Doe…", autocomplete="name")
         + _inp("email", "Email", v("email", p["email"]), "email", placeholder="e.g. jane@example.com…", autocomplete="email")
@@ -200,6 +212,12 @@ def you_save(cfg, form):
     text = (form.get("cv_text") or "").strip()
     if not text:
         return ["CV text is required."]
+    if form.get("action") == "ai_cleanup":
+        out, err = _ai_cleanup(text)
+        if err:
+            return [err]
+        form["cv_text"] = out
+        return [Notice("Cleaned up with AI. Review the Markdown below, then click Save and continue.")]
     floor = (form.get("salary_floor") or "").strip()
     if floor and not floor.isdigit():
         return ["Salary floor must be a whole number."]

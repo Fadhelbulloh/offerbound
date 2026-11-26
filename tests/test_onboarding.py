@@ -158,6 +158,33 @@ def test_salary_currency(srv):
     assert r.status == 302 and config.load()["profile"]["salary_floor"] is None
     assert config.load()["profile"]["salary_currency"] == "IDR"
 
+def test_ai_cleanup_button_and_action(srv, cfg, monkeypatch):
+    assert "ai_cleanup" not in get(srv, "/onboarding/1").body
+    cfg["onboarding"]["done_steps"] = [1, 2, 3]
+    cfg["profile"]["salary_floor"] = 424242
+    config.save(cfg)
+    assert "ai_cleanup" not in get(srv, "/onboarding/1").body
+    paths.file("cv").mkdir(parents=True, exist_ok=True)
+    paths.file("cv", "cv.md").write_text("JANE EXAMPLE\nraw text", encoding="utf-8")
+    assert 'value="ai_cleanup"' in get(srv, "/onboarding/1").body
+    seen = {}
+    def fake(feature, prompt, system=None, max_tokens=0, **kw):
+        seen.update(feature=feature, prompt=prompt, max_tokens=max_tokens)
+        return "```markdown\n# Jane Example\n\n- clean <b>\n```"
+    monkeypatch.setattr(llm, "complete", fake)
+    r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "JANE EXAMPLE\nraw text", "name": "Jane"})
+    assert r.status == 200 and "# Jane Example\n\n- clean &lt;b&gt;" in r.body and "```" not in r.body
+    assert seen["feature"] == "extract" and "raw text" in seen["prompt"] and "424242" not in seen["prompt"]
+    assert seen["max_tokens"] == 4096 and 'class="notice-ok"' in r.body
+    assert paths.file("cv", "cv.md").read_text() == "JANE EXAMPLE\nraw text" and _done() == [1, 2, 3]
+    def boom(*a, **kw):
+        raise llm.LLMError("401 Unauthorized")
+    monkeypatch.setattr(llm, "complete", boom)
+    r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "raw"})
+    assert r.status == 200 and "AI clean-up failed" in r.body and "API key was rejected" in r.body
+    r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": ""})
+    assert r.status == 200 and "CV text is required" in r.body
+
 def test_step1_requires_cv(srv):
     r = post_form(srv, "/onboarding/1", {"cv_text": "", "name": "Ada"})
     assert r.status == 200 and "CV" in r.body and _done() == []
@@ -249,6 +276,10 @@ def test_settings_links_steps(srv, cfg):
     config.save(cfg)
     body = get(srv, "/settings").body
     assert "/onboarding/3" in body and "sk-secret" not in body and "abcd" in body
+    assert "Clean up CV with AI" not in body
+    paths.file("cv").mkdir(parents=True, exist_ok=True)
+    paths.file("cv", "cv.md").write_text("# Ada", encoding="utf-8")
+    assert "Clean up CV with AI" in get(srv, "/settings").body
 
 
 def test_corrupt_pdf_upload_shows_error(srv):

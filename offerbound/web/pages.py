@@ -514,9 +514,10 @@ def settings(cfg, token=""):
     tg = cfg["telegram"]
     cv_exists = paths.file("cv", "cv.md").exists()
 
+    ai = '<a href="/onboarding/1">Clean up CV with AI</a>' if cv_exists and 3 in done else ""
     profile_card = (
         '<section class="settings-card"><div class="row"><h3>Candidate Profile</h3>'
-        '<div class="actions"><a href="/onboarding/1">Edit Profile</a></div></div>'
+        f'<div class="actions"><a href="/onboarding/1">Edit Profile</a>{ai}</div></div>'
         + _kv([
             ("Name", p.get("name") or "Not set"),
             ("Email", p.get("email") or "Not set"),
