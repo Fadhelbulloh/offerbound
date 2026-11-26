@@ -39,7 +39,7 @@ _AUTHORISATION_PATTERNS = (
 )
 
 _RESTRICTED_LOCATIONS = {
-    "united states": "united states", "usa": "united states", "us only": "united states", "u.s.": "united states",
+    "united states only": "united states", "usa only": "united states", "us only": "united states", "u.s. only": "united states",
     "canada only": "canada",
     "united kingdom only": "united kingdom", "uk only": "united kingdom",
     "europe only": "eu", "eu only": "eu",
@@ -50,6 +50,7 @@ _ALIASES = {
     "united states of america": "united states",
     "uk": "united kingdom", "u.k.": "united kingdom", "great britain": "united kingdom", "britain": "united kingdom",
     "united kingdom of great britain and northern ireland": "united kingdom",
+    "european union": "eu",
 }
 
 _EU = frozenset((
@@ -121,8 +122,9 @@ def _authorised(profile):
 
 
 def _terms(countries):
-    return [term for country in countries
-            for term in _COUNTRY_TERMS.get(country, (r"\b" + re.escape(country) + r"\b",))]
+    terms = [term for country in countries
+             for term in _COUNTRY_TERMS.get(country, (r"\b" + re.escape(country) + r"\b",))]
+    return "(?:" + "|".join(terms) + ")" if terms else None
 
 
 def screen(job, profile, prefs=None):
@@ -137,8 +139,10 @@ def screen(job, profile, prefs=None):
         return Verdict(False, "posting explicitly refuses sponsorship")
     for pattern in _AUTHORISATION_PATTERNS:
         for match in re.finditer(pattern, description):
-            if not _any(terms, description[match.start(): match.end() + 60]):
-                return Verdict(False, "posting requires existing work authorisation")
+            if terms and (re.search(r"(?:^|\bto\s+)" + terms, match.group())
+                          or re.match(r"\s*(?:in|for|within)\s+(?:the\s+)?" + terms, description[match.end():])):
+                continue
+            return Verdict(False, "posting requires existing work authorisation")
     included, *excluded = re.split(r"\b(?:excluding|except|excludes)\b", location, maxsplit=1)
     if home and excluded and re.search(r"\b" + re.escape(home) + r"\b", excluded[0]):
         return Verdict(False, "location excludes " + home)
@@ -147,8 +151,7 @@ def screen(job, profile, prefs=None):
     locations = [name for part in locations
                  for name in ([part] if part in _COUNTRIES else part.split(" and "))]
     # Country alternatives are evidence; unknown address components are not.
-    eligible = any(part in (home, "worldwide", "global", "anywhere")
-                   or part in _COUNTRIES - {"united states", "united states of america"}
+    eligible = any(part in (home, "worldwide", "global", "anywhere") or part in _COUNTRIES
                    for part in locations if part)
     if not eligible and any(
         re.search(r"(?<!\w)" + re.escape(restricted) + r"(?!\w)", included)

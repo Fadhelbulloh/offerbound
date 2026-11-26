@@ -26,7 +26,10 @@ def test_uk_only_ok_for_uk_authorised():
 def test_authorised_aliases_and_eu():
     us = {**P, "work_authorization": ["USA"]}
     assert screen(job(description="Must be authorized to work in the United States"), us, PREFS).passed
-    assert screen(job(location="United States"), us, PREFS).passed
+    assert screen(job(description="Must be authorized to work in the US"), us, PREFS).passed
+    assert screen(job(description="Must be authorized to work in Canada. Come join us today"), us, PREFS).passed is False
+    assert screen(job(location="United States only"), us, PREFS).passed
+    assert screen(job(location="EU only"), {**P, "work_authorization": ["european union"]}, PREFS).passed
     assert not screen(job(description="Must be authorized to work in the United States"), {**P, "work_authorization": ["uk"]}, PREFS).passed
     de = {**P, "work_authorization": ["germany"]}
     assert screen(job(description="This role is restricted to EU residents only"), de, PREFS).passed
@@ -86,12 +89,12 @@ def test_seniority():
 
 def test_location():
     for location in (
-        "United States", "USA", "US only", "U.S.", "Canada only",
+        "United States only", "USA only", "US only", "U.S. only", "Canada only",
         "United Kingdom only", "UK only", "Europe only", "EU only",
     ):
         verdict = screen(job(location=location), P, PREFS)
         assert verdict.passed is False and verdict.reason, location
-    for location in ("Worldwide", "Amsterdam", None):
+    for location in ("Worldwide", "Amsterdam", "United States", "USA", "U.S.", "Canada", None):
         assert screen(job(location=location), P, PREFS).passed is True, location
 
 
@@ -169,15 +172,14 @@ def test_review_locations():
         "United States, Germany", "USA or Indonesia",
         "Indonesia (excluding United States)", "Worldwide, United States",
         "United States, Netherlands", "United States, Worldwide",
+        "Remote - United States", "New York, United States", "United States, California",
+        "United States (excluding California)",
     ):
         assert screen(job(location=location), P, PREFS).passed is True, location
     for location in (
-        "United States", "Remote - United States", "United States only",
-        "US only", "UK only", "EU only", "Europe only",
+        "United States only", "US only", "UK only", "EU only", "Europe only",
         "United Kingdom only", "USA / US only", "US only, UK only",
-        "United States (excluding California)",
         "Worldwide (excluding Indonesia)",
-        "New York, United States", "United States, California",
     ):
         assert screen(job(location=location), P, PREFS).passed is False, location
     assert screen(job(location="Worldwide", description="US only"), P, PREFS).passed is False
@@ -192,15 +194,11 @@ def test_country_alternatives():
         "United States and Indonesia", "United States and Germany", "Trinidad and Tobago",
     ):
         assert screen(job(location=location, description="Visa sponsorship is available"), P, PREFS).passed, location
-    for location in (
-        "United States / USA", "United States or US only",
-        "United States, Remote", "United States, Franceville",
-        "United States and California",
-    ):
+    for location in ("Franceville / US only", "California and US only"):
         assert not screen(job(location=location), P, PREFS).passed, location
 
 
 def test_profile_without_home_country():
     bare = {"needs_sponsorship": True, "work_authorization": [], "location_country": ""}
     assert screen(job(location="Worldwide (excluding Indonesia)"), bare, PREFS).passed
-    assert not screen(job(location="United States"), bare, PREFS).passed
+    assert not screen(job(location="US only"), bare, PREFS).passed
