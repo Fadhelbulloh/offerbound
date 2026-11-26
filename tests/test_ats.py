@@ -30,6 +30,9 @@ def test_detect_ignores_unknown_and_aggregators():
         "https://indeed.com/viewjob?jk=abc",
         "https://adyen.com/careers",
         "https://boards.greenhouse.io/embed",
+        "https://boards.greenhouse.io/",
+        "https://blog.example.com/post?ref=boards.greenhouse.io/acme",
+        "https://myjobs.lever.co/x",
         "",
         None,
     ):
@@ -101,6 +104,21 @@ def test_fetch_board_ashby_workable_smart(boards):
     s = ats.fetch_board("smartrecruiters", "acme")[0]
     assert (s.company, s.title, s.location, s.remote_type, s.url) == (
         "Acme Corp", "PM", "Paris", "remote", "https://jobs.smartrecruiters.com/Acme/1")
+
+def test_detect_smartrecruiters_careers_host():
+    assert ats.detect("https://careers.smartrecruiters.com/AcmeCorp/x") == ("smartrecruiters", "AcmeCorp")
+
+@pytest.mark.parametrize("kind,payload", [
+    ("greenhouse", None), ("greenhouse", []), ("lever", {"jobs": []}), ("lever", None),
+    ("ashby", "x"), ("workable", []), ("smartrecruiters", None),
+])
+def test_fetch_board_bad_payload(monkeypatch, kind, payload):
+    monkeypatch.setattr(http, "get_json", lambda url, params=None: payload)
+    assert ats.fetch_board(kind, "acme") == []
+
+def test_fetch_one_bad_payload(monkeypatch):
+    monkeypatch.setattr(http, "get_json", lambda url, params=None: None)
+    assert ats.fetch_one("https://boards.greenhouse.io/acme/jobs/1") is None
 
 def test_fetch_board_unknown_kind(boards):
     with pytest.raises(ValueError):

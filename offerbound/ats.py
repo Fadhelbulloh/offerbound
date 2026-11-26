@@ -1,18 +1,20 @@
 import datetime
-import re
+from urllib.parse import urlsplit
 
 from . import http
 from .normalize import Job, make_fingerprint, strip_html
 
 KINDS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable")
 
-_PATTERNS = (
-    ("greenhouse", re.compile(r"(?:boards|job-boards)\.greenhouse\.io/([\w.-]+)", re.I)),
-    ("lever", re.compile(r"jobs\.lever\.co/([\w.-]+)", re.I)),
-    ("ashby", re.compile(r"jobs\.ashbyhq\.com/([\w.-]+)", re.I)),
-    ("workable", re.compile(r"apply\.workable\.com/([\w.-]+)", re.I)),
-    ("smartrecruiters", re.compile(r"jobs\.smartrecruiters\.com/([\w.-]+)", re.I)),
-)
+_HOSTS = {
+    "boards.greenhouse.io": "greenhouse",
+    "job-boards.greenhouse.io": "greenhouse",
+    "jobs.lever.co": "lever",
+    "jobs.ashbyhq.com": "ashby",
+    "apply.workable.com": "workable",
+    "jobs.smartrecruiters.com": "smartrecruiters",
+    "careers.smartrecruiters.com": "smartrecruiters",
+}
 
 _RESERVED = {"jobs", "job", "embed", "api", "search"}
 
@@ -27,14 +29,14 @@ _BOARD_URLS = {
 def detect(url):
     if not url:
         return None
-    for kind, pattern in _PATTERNS:
-        match = pattern.search(url)
-        if not match:
-            continue
-        board = match.group(1).strip("/")
-        if board and board.lower() not in _RESERVED:
-            return kind, board
-    return None
+    parts = urlsplit(url)
+    kind = _HOSTS.get((parts.hostname or "").lower())
+    if not kind:
+        return None
+    board = parts.path.strip("/").split("/")[0]
+    if not board or board.lower() in _RESERVED:
+        return None
+    return kind, board
 
 def board_url(kind, board_id):
     if kind not in _BOARD_URLS:
@@ -69,7 +71,7 @@ def _greenhouse(payload, company):
         )
 
 def _lever(payload, company):
-    for item in payload if isinstance(payload, list) else []:
+    for item in payload:
         cats = item.get("categories") or {}
         yield dict(
             url=item.get("hostedUrl") or item.get("applyUrl"), company=company, title=item.get("text"),
@@ -116,6 +118,8 @@ _PARSERS = {
 
 def fetch_board(kind, board_id, company_hint=None):
     payload = http.get_json(board_url(kind, board_id))
+    if not isinstance(payload, list if kind == "lever" else dict):
+        return []
     jobs = []
     for raw in _PARSERS[kind](payload, company_hint or board_id):
         if not raw.get("title"):
