@@ -1,0 +1,125 @@
+import hashlib
+import re
+from dataclasses import dataclass
+from html.parser import HTMLParser
+
+_LEGAL_SUFFIXES = (
+    "bv", "b v", "nv", "n v", "ltd", "limited", "gmbh", "inc", "llc",
+    "plc", "ag", "sa", "oy", "ab", "as", "pte", "pty", "corp", "co",
+)
+
+_WS_RE = re.compile(r"\s+")
+_PUNCT_RE = re.compile(r"[^\w\s]")
+
+
+def normalize_company(name):
+    if not name:
+        return ""
+    text = _PUNCT_RE.sub("", name.lower())
+    text = _WS_RE.sub(" ", text).strip()
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _LEGAL_SUFFIXES:
+            if text.endswith(" " + suffix):
+                text = text[: -(len(suffix) + 1)].strip()
+                changed = True
+    return text
+
+
+def make_fingerprint(company, title):
+    key = normalize_company(company) + "|" + _WS_RE.sub(" ", (title or "").lower()).strip()
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+class _TextParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+    def handle_starttag(self, tag, attrs):
+        self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        self.parts.append(" ")
+
+    def handle_comment(self, data):
+        self.parts.append(" ")
+
+
+def strip_html(text):
+    if not text:
+        return ""
+    parser = _TextParser()
+    parser.feed(text)
+    parser.close()
+    return _WS_RE.sub(" ", "".join(parser.parts)).strip()
+
+
+@dataclass
+class Job:
+    fingerprint: str
+    source: str
+    company: str
+    title: str
+    url: str | None = None
+    source_url: str | None = None
+    location: str | None = None
+    remote_type: str | None = None
+    description: str | None = None
+    posted_at: str | None = None
+    sponsor_signal: str | None = None
+    score: int | None = None
+    score_reason: str | None = None
+    lane: str | None = None
+    eligibility: str | None = None
+    salary_min: int | None = None
+    salary_max: int | None = None
+    salary_currency: str | None = None
+    salary_period: str | None = None
+
+
+def normalize(raw):
+    company = (raw.get("company") or "").strip()
+    title = (raw.get("title") or "").strip()
+    if not company or not title:
+        raise ValueError("job requires both company and title, got: " + repr(raw)[:200])
+    return Job(
+        fingerprint=make_fingerprint(company, title),
+        source=raw.get("source") or "unknown",
+        company=company,
+        title=title,
+        url=raw.get("url") or None,
+        source_url=raw.get("source_url") or None,
+        location=(raw.get("location") or "").strip() or None,
+        remote_type=raw.get("remote_type") or None,
+        description=strip_html(raw.get("description")) or None,
+        posted_at=raw.get("posted_at") or None,
+        lane=raw.get("lane") or None,
+        eligibility=raw.get("eligibility") or None,
+        salary_min=_int_or_none(raw.get("salary_min")),
+        salary_max=_int_or_none(raw.get("salary_max")),
+        salary_currency=(str(raw.get("salary_currency") or "").upper()[:3] or None),
+        salary_period=(str(raw.get("salary_period") or "").lower() or None),
+    )
+
+
+def _int_or_none(value):
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number > 0 else None
+
+
+def dedupe(jobs):
+    seen = set()
+    result = []
+    for job in jobs:
+        if job.fingerprint not in seen:
+            seen.add(job.fingerprint)
+            result.append(job)
+    return result
