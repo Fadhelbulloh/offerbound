@@ -58,8 +58,11 @@ CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id DESC);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 """
-_MIGRATIONS = {"2": "ALTER TABLE jobs ADD COLUMN rank_attempts INTEGER NOT NULL DEFAULT 0",
-               "3": "ALTER TABLE jobs ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0"}
+_MIGRATIONS = {
+    "2": "ALTER TABLE jobs ADD COLUMN rank_attempts INTEGER NOT NULL DEFAULT 0",
+    "3": "ALTER TABLE jobs ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0",
+    "4": "ALTER TABLE jobs ADD COLUMN seen_at TEXT",
+}
 MAX_RANK_ATTEMPTS = 2
 
 
@@ -154,6 +157,60 @@ def set_status(conn, job_id, status):
             " ELSE applied_at END WHERE id = ?",
             (status, status, _now(), job_id),
         )
+
+
+def set_seen(conn, job_id, seen=True):
+    stamp = _now() if seen else None
+    with _lock, conn:
+        cur = conn.execute("UPDATE jobs SET seen_at = ? WHERE id = ?", (stamp, job_id))
+        if cur.rowcount == 0:
+            raise LookupError("no such job")
+    return stamp
+
+
+def mark_all_seen(conn, job_ids=None):
+    now = _now()
+    with _lock, conn:
+        if job_ids is None:
+            cur = conn.execute("UPDATE jobs SET seen_at = ? WHERE seen_at IS NULL AND status = 'new'", (now,))
+            return cur.rowcount
+        ids = [int(i) for i in job_ids]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" * len(ids))
+        cur = conn.execute(
+            f"UPDATE jobs SET seen_at = ? WHERE seen_at IS NULL AND id IN ({placeholders})",
+            [now, *ids],
+        )
+        return cur.rowcount
+
+
+def nav_summary(conn, min_score):
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    unseen_digest = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE unavailable = 0 AND first_seen >= ? AND score >= ? "
+        "AND status = 'new' AND eligibility IS NOT 'ineligible' AND seen_at IS NULL",
+        (cutoff, min_score),
+    ).fetchone()[0]
+    all_count = conn.execute("SELECT COUNT(*) FROM jobs WHERE unavailable = 0").fetchone()[0]
+    applied_count = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE status IN ('applied', 'screening', 'offer')"
+    ).fetchone()[0]
+    shortlist_count = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE unavailable = 0 AND status = 'shortlist'"
+    ).fetchone()[0]
+    runs = last_source_runs(conn)
+    last_fetch_at = max((r["ran_at"] for r in runs.values()), default=None)
+    sources_ok = sum(1 for r in runs.values() if r["ok"])
+    return {
+        "unseen_digest": unseen_digest,
+        "all_count": all_count,
+        "applied_count": applied_count,
+        "shortlist_count": shortlist_count,
+        "last_fetch_at": last_fetch_at,
+        "sources_ok": sources_ok,
+        "sources_total": len(runs),
+    }
 
 
 def add_note(conn, job_id, text):

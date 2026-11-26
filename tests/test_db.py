@@ -35,7 +35,7 @@ def test_connect_sets_up(conn):
     assert isinstance(conn, sqlite3.Connection)
     assert conn.row_factory is sqlite3.Row
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert db.get_meta(conn, "schema_version") == "3"
+    assert db.get_meta(conn, "schema_version") == "4"
     assert db.get_meta(conn, "missing") is None
     db.set_meta(conn, "k", "v")
     db.set_meta(conn, "k", "v2")
@@ -111,10 +111,11 @@ def test_migration_from_v1():
     raw.executescript(db._SCHEMA)
     raw.close()
     conn = db.connect()
-    assert db.get_meta(conn, "schema_version") == "3"
-    assert "rank_attempts" in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
+    assert db.get_meta(conn, "schema_version") == "4"
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
+    assert "rank_attempts" in cols and "unavailable" in cols and "seen_at" in cols
     conn.close()
-    assert db.get_meta(db.connect(), "schema_version") == "3"
+    assert db.get_meta(db.connect(), "schema_version") == "4"
 
 
 def test_add_note_appends(conn):
@@ -200,3 +201,47 @@ def test_upsert_sets_sponsor_signal_on_update(conn):
     assert db.get_job(conn, jid)["sponsor_signal"] == "ind"
     db.upsert_job(conn, make_job())
     assert db.get_job(conn, jid)["sponsor_signal"] == "ind"
+
+
+def test_seen_and_mark_all_seen(conn):
+    j1, _ = db.upsert_job(conn, make_job(fingerprint="s1", title="Role A"))
+    j2, _ = db.upsert_job(conn, make_job(fingerprint="s2", title="Role B"))
+    assert db.get_job(conn, j1)["seen_at"] is None
+    stamp = db.set_seen(conn, j1, True)
+    assert stamp and db.get_job(conn, j1)["seen_at"] == stamp
+    assert db.set_seen(conn, j1, False) is None
+    assert db.get_job(conn, j1)["seen_at"] is None
+    with pytest.raises(LookupError):
+        db.set_seen(conn, 999999, True)
+    assert db.mark_all_seen(conn, []) == 0
+    assert db.mark_all_seen(conn, [j1]) == 1
+    assert db.get_job(conn, j1)["seen_at"] is not None
+    assert db.get_job(conn, j2)["seen_at"] is None
+    assert db.mark_all_seen(conn) == 1
+    assert db.get_job(conn, j2)["seen_at"] is not None
+
+
+def test_nav_summary_counts(conn):
+    j1, _ = db.upsert_job(conn, make_job(fingerprint="n1", title="Top Unseen"))
+    db.set_rank(conn, j1, 90, "Great", "remote", "confirmed", "")
+    j2, _ = db.upsert_job(conn, make_job(fingerprint="n2", title="Seen One"))
+    db.set_rank(conn, j2, 85, "Good", "remote", "likely", "")
+    db.set_seen(conn, j2, True)
+    j3, _ = db.upsert_job(conn, make_job(fingerprint="n3", title="Applied One"))
+    db.set_rank(conn, j3, 80, "Ok", "remote", "confirmed", "")
+    db.set_status(conn, j3, "applied")
+    j4, _ = db.upsert_job(conn, make_job(fingerprint="n4", title="Shortlisted"))
+    db.set_rank(conn, j4, 88, "Nice", "remote", "confirmed", "")
+    db.set_status(conn, j4, "shortlist")
+    j5, _ = db.upsert_job(conn, make_job(fingerprint="n5", title="Unavailable"))
+    db.set_rank(conn, j5, 95, "Gone", "remote", "confirmed", "")
+    conn.execute("UPDATE jobs SET unavailable = 1 WHERE id = ?", (j5,))
+    db.record_source_run(conn, "remotive", True, 12, None)
+    db.record_source_run(conn, "himalayas", False, 0, "timeout")
+    s = db.nav_summary(conn, 70)
+    assert s["unseen_digest"] == 1
+    assert s["all_count"] == 4
+    assert s["applied_count"] == 1
+    assert s["shortlist_count"] == 1
+    assert s["sources_ok"] == 1 and s["sources_total"] == 2
+    assert s["last_fetch_at"] is not None
