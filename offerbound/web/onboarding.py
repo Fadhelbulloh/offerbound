@@ -83,6 +83,7 @@ _COUNTRY_BY_LOWER = {c.lower(): c for c in filters.COUNTRY_NAMES}
 
 def _country_rows(name, label, values, hint=""):
     opts = "".join(f'<option value="{_a(c)}">' for c in filters.COUNTRY_NAMES)
+    values = [_COUNTRY_BY_LOWER.get(v.lower(), v) for v in values]
     return (_rows(name, label, values, hint, "Start typing a country…", ' list="ob-countries" autocomplete="off"', "country")
             + f'<datalist id="ob-countries">{opts}</datalist>')
 

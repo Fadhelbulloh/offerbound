@@ -132,7 +132,7 @@ def test_country_rows_validated(srv):
     assert config.load()["profile"]["work_authorization"] == ["germany", "south korea"]
     body = get(srv, "/onboarding/1").body
     assert '<datalist id="ob-countries">' in body and '<option value="Germany">' in body and '<option value="EU">' in body
-    assert 'list="ob-countries"' in body and 'value="germany"' in body
+    assert 'list="ob-countries"' in body and 'value="Germany"' in body and 'value="South Korea"' in body
 
 def test_step2_country_rows(srv):
     base = {"roles": "", "keywords": "", "min_score": "70", "daily_fetch": "07:00"}
