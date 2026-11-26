@@ -1,6 +1,6 @@
 [project]
 name = "offerbound"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first job hunt copilot"
 readme = "README.md"
 license = "MIT"

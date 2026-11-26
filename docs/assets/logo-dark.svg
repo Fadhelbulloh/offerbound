@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="56" viewBox="0 0 260 56" fill="none">
+  <rect x="4" y="8" width="40" height="40" rx="10" fill="#f0653c"/>
+  <g transform="translate(12, 16) scale(1.5)">
+    <path d="M2.5 8.5L7.5 3.5L13.5 2.5L12.5 8.5L7.5 13.5L2.5 8.5Z" stroke="#0c0d10" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="8" cy="8" r="1.35" fill="#0c0d10"/>
+  </g>
+  <text x="58" y="39" fill="#f2f3f5" font-family="'Bricolage Grotesque', 'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.035em">offerbound</text>
+</svg>
