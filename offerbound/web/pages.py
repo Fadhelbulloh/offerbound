@@ -497,6 +497,10 @@ def _kv(items):
     return '<dl class="kv-list">' + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in items) + "</dl>"
 
 
+def _country(x):
+    return x.upper() if len(x) <= 3 else x.title()
+
+
 def settings(cfg, token=""):
     from . import onboarding
 
@@ -518,7 +522,7 @@ def settings(cfg, token=""):
             ("Email", p.get("email") or "Not set"),
             ("Phone", p.get("phone") or "Not set"),
             ("Country", p.get("location_country") or "Not set"),
-            ("Work auth", ", ".join(x.upper() for x in p.get("work_authorization", [])) or "Not set"),
+            ("Work auth", ", ".join(_country(x) for x in p.get("work_authorization", [])) or "Not set"),
             ("Needs sponsorship", "Yes" if p.get("needs_sponsorship") else "No"),
             ("Notice period", p.get("notice_period") or "Not set"),
             ("Salary floor", "Saved locally (private)" if p.get("salary_floor") is not None else "Not set"),
@@ -531,7 +535,7 @@ def settings(cfg, token=""):
         '<div class="actions"><a href="/onboarding/2">Edit Preferences</a></div></div>'
         + _kv([
             ("Work setups", ", ".join(_LANES.get(x, x) for x in pref.get("lanes", [])) or "None selected"),
-            ("Target countries", ", ".join(pref.get("countries", [])) or "Any"),
+            ("Target countries", ", ".join(_country(x) for x in pref.get("countries", [])) or "Any"),
             ("Target roles", ", ".join(pref.get("roles", [])) or "Any"),
             ("Keywords", ", ".join(pref.get("keywords", [])) or "None"),
             ("Minimum score", str(pref.get("min_score", 70))),

@@ -102,11 +102,11 @@ def test_hand_broken_config_recovers(srv):
 
 def test_salary_floor_saved_locally_only(srv):
     r = post_form(srv, "/onboarding/1", {"cv_text": "# Ada\nGo dev", "name": "Ada", "salary_floor": "5000",
-                                         "work_authorization": "ID, EU", "needs_sponsorship": "on", "links": ["a", "b"]})
+                                         "work_authorization": ["Indonesia", "EU"], "needs_sponsorship": "on", "links": ["a", "b"]})
     assert r.status == 302 and r.headers["Location"] == "/onboarding/2"
     p = config.load()["profile"]
     assert p["salary_floor"] == 5000 and p["name"] == "Ada" and p["needs_sponsorship"] is True
-    assert p["work_authorization"] == ["id", "eu"] and p["links"] == ["a", "b"]
+    assert p["work_authorization"] == ["indonesia", "eu"] and p["links"] == ["a", "b"]
     assert paths.file("cv", "cv.md").read_text().startswith("# Ada")
     assert _done() == [1]
 
@@ -122,6 +122,26 @@ def test_links_rows_repeated_field(srv):
     assert body.count('name="links"') == 3 and 'value="https://m2.example"' in body
     assert "<template" in body and 'aria-label="Remove link"' in body and "+ Add link" in body
     assert 'value="<script>"' not in post_form(srv, "/onboarding/1", {"cv_text": "", "links": ["<script>"]}).body
+
+def test_country_rows_validated(srv):
+    base = {"cv_text": "# Ada", "name": "Ada"}
+    r = post_form(srv, "/onboarding/1", {**base, "work_authorization": ["germany", "Germany", "", "south korea"]})
+    assert r.status == 302 and config.load()["profile"]["work_authorization"] == ["germany", "south korea"]
+    r = post_form(srv, "/onboarding/1", {**base, "work_authorization": ["Germany", "Germani<b>"]})
+    assert r.status == 200 and "Unknown country: Germani&lt;b&gt;" in r.body and 'value="Germani&lt;b&gt;"' in r.body
+    assert config.load()["profile"]["work_authorization"] == ["germany", "south korea"]
+    body = get(srv, "/onboarding/1").body
+    assert '<datalist id="ob-countries">' in body and '<option value="Germany">' in body and '<option value="EU">' in body
+    assert 'list="ob-countries"' in body and 'value="germany"' in body
+
+def test_step2_country_rows(srv):
+    base = {"roles": "", "keywords": "", "min_score": "70", "daily_fetch": "07:00"}
+    r = post_form(srv, "/onboarding/2", {**base, "countries": ["Netherlands", "EU"]})
+    assert r.status == 302 and config.load()["preferences"]["countries"] == ["netherlands", "eu"]
+    r = post_form(srv, "/onboarding/2", {**base, "countries": ["Nederland"]})
+    assert r.status == 200 and "Unknown country: Nederland" in r.body
+    assert config.load()["preferences"]["countries"] == ["netherlands", "eu"]
+    assert 'list="ob-countries"' in get(srv, "/onboarding/2").body
 
 
 def test_step1_requires_cv(srv):
@@ -142,11 +162,11 @@ def test_md_upload_multipart(srv):
 
 
 def test_step2_preferences(srv):
-    r = post_form(srv, "/onboarding/2", {"countries": "DE, NL", "lane_remote": "on", "roles": "backend",
+    r = post_form(srv, "/onboarding/2", {"countries": ["Germany", "Netherlands"], "lane_remote": "on", "roles": "backend",
                                          "keywords": "go", "min_score": "70", "daily_fetch": "07:00"})
     assert r.status == 302
     p = config.load()["preferences"]
-    assert p == {"countries": ["DE", "NL"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70}
+    assert p == {"countries": ["germany", "netherlands"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70}
 
 
 def test_step5_sources_and_watch(srv, httpd, monkeypatch):

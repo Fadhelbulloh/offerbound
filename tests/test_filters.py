@@ -202,3 +202,12 @@ def test_profile_without_home_country():
     bare = {"needs_sponsorship": True, "work_authorization": [], "location_country": ""}
     assert screen(job(location="Worldwide (excluding Indonesia)"), bare, PREFS).passed
     assert not screen(job(location="US only"), bare, PREFS).passed
+
+def test_country_names_canonical():
+    names = filters.COUNTRY_NAMES
+    assert names == sorted(names) and len(names) == len(set(names))
+    for n in ("Germany", "South Korea", "United States", "EU", "Vietnam", "Czechia", "Hong Kong", "Cote D'Ivoire"):
+        assert n in names, n
+    for n in ("Korea, Republic Of", "Viet Nam", "Czech Republic", "United States Of America", "Brunei Darussalam", "Russian Federation"):
+        assert n not in names, n
+    assert all(n == "EU" or n.lower() in filters._COUNTRIES for n in names)

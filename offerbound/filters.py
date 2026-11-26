@@ -85,6 +85,12 @@ uganda|ukraine|united arab emirates|united kingdom|united kingdom of great brita
 vanuatu|venezuela|venezuela, bolivarian republic of|viet nam|vietnam|virgin islands, british|virgin islands, u.s.|wallis and futuna|western sahara|yemen|zambia|zimbabwe
 """.strip().replace("\n", "|").split("|"))
 
+_COUNTRY_VARIANTS = frozenset((
+    "brunei darussalam", "cabo verde", "czech republic", "ivory coast", "lao people's democratic republic", "macao",
+    "russian federation", "syrian arab republic", "turkiye", "viet nam", *_ALIASES,
+))
+COUNTRY_NAMES = sorted({"EU", *(c.title() for c in _COUNTRIES if "," not in c and c not in _COUNTRY_VARIANTS)})
+
 _REJECT_TITLE_PATTERNS = (
     r"\bintern(?:ship)?\b",
     r"\bworking student\b",

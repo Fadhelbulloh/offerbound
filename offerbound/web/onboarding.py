@@ -2,7 +2,7 @@ import io
 import re
 from datetime import datetime
 
-from .. import config, db, llm, paths, pipeline, render, sources, watch
+from .. import config, db, filters, llm, paths, pipeline, render, sources, watch
 from .pages import _a, _e, layout
 
 try:
@@ -70,6 +70,25 @@ def _rows(name, label, values, hint="", placeholder="", extra="", item="item"):
             f'<template>{row("")}</template><button type="button" class="row-add">+ Add {_e(item)}</button>{h}</fieldset>')
 
 
+_COUNTRY_BY_LOWER = {c.lower(): c for c in filters.COUNTRY_NAMES}
+
+
+def _country_rows(name, label, values, hint=""):
+    opts = "".join(f'<option value="{_a(c)}">' for c in filters.COUNTRY_NAMES)
+    return (_rows(name, label, values, hint, "Start typing a country…", ' list="ob-countries" autocomplete="off"', "country")
+            + f'<datalist id="ob-countries">{opts}</datalist>')
+
+
+def _countries(form, key):
+    out, errors = [], []
+    for v in _many(form, key):
+        if v.lower() not in _COUNTRY_BY_LOWER:
+            errors.append(f"Unknown country: {v}")
+        elif v.lower() not in out:
+            out.append(v.lower())
+    return out, errors
+
+
 def _pdf_text(data):
     from pypdf import PdfReader
     return "\n\n".join((p.extract_text() or "").strip() for p in PdfReader(io.BytesIO(data)).pages)
@@ -100,13 +119,10 @@ def you_render(cfg, form):
         + "</div>"
         + _rows("links", "Portfolio & profile links", _many(form, "links", p["links"]),
                 placeholder="https://github.com/username…", extra=' inputmode="url" spellcheck="false"', item="link")
-        + '<div class="form-grid">'
-        + _inp("work_authorization", "Countries authorised to work in (comma separated)",
-               v("work_authorization", ", ".join(p["work_authorization"])),
-               hint="Used to flag visa eligibility per job.", placeholder="e.g. Indonesia, Germany…", autocomplete="off")
+        + _country_rows("work_authorization", "Countries authorised to work in",
+                        _many(form, "work_authorization", p["work_authorization"]), "Used to flag visa eligibility per job.")
         + _inp("notice_period", "Notice period", v("notice_period", p["notice_period"]),
                placeholder="e.g. 1 month, Immediate…", autocomplete="off")
-        + "</div>"
         + _chk("needs_sponsorship", "I need visa sponsorship for onsite roles abroad",
                "needs_sponsorship" in form if form else p["needs_sponsorship"])
         + _inp("salary_floor", "Minimum annual salary floor (optional, stays private)",
@@ -137,13 +153,16 @@ def you_save(cfg, form):
     floor = (form.get("salary_floor") or "").strip()
     if floor and not floor.isdigit():
         return ["Salary floor must be a whole number."]
+    auth, errors = _countries(form, "work_authorization")
+    if errors:
+        return errors
     out = paths.file("cv", "cv.md")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8")
     cfg["profile"].update(
         name=form.get("name", "").strip(), email=form.get("email", "").strip(), phone=form.get("phone", "").strip(),
         links=_many(form, "links"), location_country=form.get("location_country", "").strip(),
-        work_authorization=[x.lower() for x in _csv(form.get("work_authorization"))],
+        work_authorization=auth,
         needs_sponsorship="needs_sponsorship" in form, notice_period=form.get("notice_period", "").strip(),
         salary_floor=int(floor) if floor else None, cv_file="cv/cv.md",
     )
@@ -159,9 +178,8 @@ def prefs_render(cfg, form):
     )
     return (
         f"<fieldset><legend>Work setup (lanes)</legend>{lanes}</fieldset>"
-        + _inp("countries", "Target countries for relocation or timezone match (comma separated)",
-               v("countries", ", ".join(p["countries"])),
-               hint="Leave blank if any country works.", placeholder="e.g. NL, DE, GB, SG…", autocomplete="off")
+        + _country_rows("countries", "Target countries for relocation or timezone match",
+                        _many(form, "countries", p["countries"]), "Leave blank if any country works.")
         + _inp("roles", "Target role titles (comma separated)", v("roles", ", ".join(p["roles"])),
                placeholder="e.g. Backend Engineer, Platform Engineer…", autocomplete="off")
         + _inp("keywords", "Skills & keywords to prioritise (comma separated)", v("keywords", ", ".join(p["keywords"])),
@@ -183,8 +201,11 @@ def prefs_save(cfg, form):
     m = re.fullmatch(r"(\d{2}):(\d{2})", at)
     if not m or int(m[1]) > 23 or int(m[2]) > 59:
         return ["Daily fetch time must be HH:MM"]
+    countries, errors = _countries(form, "countries")
+    if errors:
+        return errors
     cfg["schedule"]["daily_fetch"] = at
-    cfg["preferences"].update(countries=_csv(form.get("countries")), lanes=[k for k, _, _ in _LANES if f"lane_{k}" in form],
+    cfg["preferences"].update(countries=countries, lanes=[k for k, _, _ in _LANES if f"lane_{k}" in form],
                               roles=_csv(form.get("roles")), keywords=_csv(form.get("keywords")), min_score=int(score))
     return []
 
