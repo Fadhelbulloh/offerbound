@@ -5,14 +5,16 @@ import secrets
 import socketserver
 import sys
 import threading
+import time
 import traceback
+from datetime import datetime, timezone
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import config, db, extract, paths, pipeline, qa, sources, tailor, watch
+from .. import config, db, extract, llm, paths, pipeline, qa, sources, tailor, watch
 from . import onboarding, pages
 
 TOKEN = secrets.token_urlsafe(16)
@@ -175,11 +177,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, pages.settings(cfg, TOKEN))
         if path == "/sources":
             return self._send(200, pages.sources(cfg, db.last_source_runs(conn), db.watches(conn), TOKEN))
+        if path == "/api/tasks":
+            return self._json(200, {"tasks": self.server.recent_tasks()})
         if path.startswith("/api/task/"):
             rec = self.server.tasks.get(path[10:])
             if rec is None:
                 raise HttpError(404, "no such task")
-            return self._json(200, rec)
+            return self._json(200, _public(rec))
         if path.startswith("/out/"):
             target = _safe_child(paths.file("out"), path[5:])
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"),
@@ -246,15 +250,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "id": jid})
         if path == "/api/tailor":
             jid = _int(body.get("id"))
-            return self._json(200, self.server.enqueue(lambda: tailor.tailor(conn, cfg, jid)))
+            return self._json(200, self.server.enqueue_tailor(cfg, jid))
         if path == "/api/qa":
             jid = _int(body.get("id"))
             questions = str(body.get("questions") or "")
-            return self._json(200, self.server.enqueue(lambda: qa.run(conn, cfg, jid, questions)))
+            return self._json(200, self.server.enqueue_qa(cfg, jid, questions))
         if path == "/api/fetch":
-            res = self.server.enqueue(lambda: pipeline.run_daily(conn, cfg))
-            self.server.last_fetch_task = res["task"]
-            return self._json(200, res)
+            return self._json(200, self.server.enqueue_fetch(cfg))
+        if path.startswith("/api/task/") and path.endswith("/cancel"):
+            return self._json(200, self.server.cancel(path[10:-7]))
         if path == "/api/source/toggle":
             name = str(body.get("name") or "")
             if name not in sources.SOURCES:
@@ -323,6 +327,29 @@ def _form(raw, ctype):
             for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
 
 
+_PRIVATE = ("fn", "cancel")
+_ACTIVE = ("running", "queued")
+_RECENT_S = 600
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _public(rec):
+    out = {k: v for k, v in rec.items() if k not in _PRIVATE}
+    if rec.get("_t0"):
+        out["elapsed"] = int((rec.get("_t1") or time.monotonic()) - rec["_t0"])
+    out.pop("_t0", None)
+    out.pop("_t1", None)
+    return out
+
+
+def _job_label(conn, jid):
+    row = db.get_job(conn, jid)
+    return f"{row['company']} — {row['title']}" if row else f"job #{jid}"
+
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -334,27 +361,81 @@ class Server(ThreadingHTTPServer):
         self.tasks = {}
         self.last_fetch_task = None
         self.queue = queue.Queue()
+        self._lock = threading.Lock()
         threading.Thread(target=self._worker, daemon=True).start()
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
-    def enqueue(self, fn):
+    def enqueue(self, fn, kind="task", label="", feature=None, cfg=None, job=None):
+        """fn(task) runs on the worker thread; task["progress"] may be updated by fn."""
         tid = secrets.token_hex(4)
-        self.tasks[tid] = {"state": "queued"}
-        self.queue.put((tid, fn))
+        eff = config.llm_for(cfg, feature) if cfg and feature else {}
+        self.tasks[tid] = {
+            "id": tid, "kind": kind, "label": label, "feature": feature, "job": job,
+            "model": eff.get("model"), "host": urlparse(eff.get("base_url") or "").hostname,
+            "state": "queued", "progress": None, "queued_at": _now(), "started_at": None, "finished_at": None,
+            "fn": fn, "cancel": threading.Event(),
+        }
+        self.queue.put(tid)
         return {"queued": True, "task": tid}
+
+    def enqueue_fetch(self, cfg):
+        res = self.enqueue(lambda t: pipeline.run_daily(self.conn, cfg, progress=_progress(t)),
+                           "fetch", "Fetch and rank new jobs", "rank", cfg)
+        self.last_fetch_task = res["task"]
+        return res
+
+    def enqueue_tailor(self, cfg, jid):
+        return self.enqueue(lambda t: tailor.tailor(self.conn, cfg, jid), "tailor",
+                            "Tailor CV for " + _job_label(self.conn, jid), "tailor", cfg, jid)
+
+    def enqueue_qa(self, cfg, jid, questions):
+        return self.enqueue(lambda t: qa.run(self.conn, cfg, jid, questions), "qa",
+                            "Answer questions for " + _job_label(self.conn, jid), "qa", cfg, jid)
+
+    def cancel(self, tid):
+        rec = self.tasks.get(tid)
+        if rec is None:
+            raise HttpError(404, "no such task")
+        with self._lock:
+            if rec["state"] == "queued":
+                rec.update(state="cancelled", finished_at=_now())
+            elif rec["state"] == "running":
+                rec["cancel"].set()
+                rec["progress"] = "stopping after the current call"
+        return {"ok": True, "state": rec["state"]}
+
+    def recent_tasks(self):
+        recs = sorted(self.tasks.values(), key=lambda r: (r["state"] not in _ACTIVE, r["queued_at"]))
+        active = [r for r in recs if r["state"] in _ACTIVE]
+        done = [r for r in recs if r["state"] not in _ACTIVE and r.get("_t1") and time.monotonic() - r["_t1"] < _RECENT_S]
+        return [_public(r) for r in active + done[-10:]]
 
     def _worker(self):
         while True:
-            tid, fn = self.queue.get()
-            self.tasks[tid] = {"state": "running"}
+            tid = self.queue.get()
+            rec = self.tasks[tid]
+            with self._lock:
+                if rec["state"] != "queued":
+                    continue
+                rec.update(state="running", started_at=_now(), _t0=time.monotonic())
+            llm.set_cancel(rec["cancel"])
             try:
-                self.tasks[tid] = {"state": "done", "result": _url(fn())}
+                rec.update(state="done", result=_url(rec["fn"](rec)))
+            except llm.Cancelled:
+                rec.update(state="cancelled")
             except Exception as exc:
                 traceback.print_exc(file=sys.stderr)
-                self.tasks[tid] = {"state": "error", "error": str(exc) or type(exc).__name__}
+                rec.update(state="error", error=str(exc) or type(exc).__name__)
+            rec.update(finished_at=_now(), _t1=time.monotonic(), progress=None)
+
+
+def _progress(task):
+    def set_progress(text):
+        task["progress"] = text
+    return set_progress
 
 
 def make_server(port):

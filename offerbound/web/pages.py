@@ -89,9 +89,9 @@ function poll(id,b,old,api,body){
         return;
       }
       location.reload();
-    }else if(t.state==='error'){
+    }else if(t.state==='error'||t.state==='cancelled'){
       if(b){b.disabled=false;b.textContent=old;}
-      announce('Action failed: '+String(t.error||'unknown error'),'is-err');
+      announce(t.state==='cancelled'?'Cancelled.':'Action failed: '+String(t.error||'unknown error'),t.state==='cancelled'?'':'is-err');
     }else{
       setTimeout(function(){poll(id,b,old,api,body)},1000);
     }
@@ -111,7 +111,7 @@ function call(api,body,b){
       announce('Could not complete action: '+String(j.error),'is-err');
       return;
     }
-    if(j.queued)return poll(j.task,b,old,api,body);
+    if(j.queued){pollTasks();return poll(j.task,b,old,api,body);}
     if(api==='/api/add'&&j.id){location.href='/job/'+encodeURIComponent(j.id);return;}
     location.reload();
   }).catch(function(){
@@ -193,6 +193,67 @@ if(firstNotice&&firstNotice.dataset.pollTask){
     });
   })(firstNotice.dataset.pollTask,0,0);
 }
+var tb=document.getElementById('task-bar');
+function fmtElapsed(s){return s>=60?Math.floor(s/60)+'m '+(s%60)+'s':s+'s';}
+function taskLine(t){
+  var li=document.createElement('li');
+  li.className='task task-'+t.state;
+  var txt=document.createElement('span');
+  var bits=[t.label];
+  if(t.state==='running'){
+    bits.unshift('Running:');
+    if(t.feature)bits.push(t.feature+' on '+(t.model||'?')+(t.host?' @ '+t.host:''));
+    if(t.progress)bits.push(t.progress);
+    if(t.elapsed!=null)bits.push(fmtElapsed(t.elapsed));
+  }else if(t.state==='queued'){bits.unshift('Queued:');}
+  else if(t.state==='done'){bits.unshift('Done:');if(t.elapsed!=null)bits.push(fmtElapsed(t.elapsed));}
+  else if(t.state==='error'){bits.unshift('Failed:');bits.push(String(t.error||'unknown error'));}
+  else if(t.state==='cancelled'){bits.unshift('Cancelled:');}
+  txt.textContent=bits.join(' · ');
+  li.appendChild(txt);
+  if(t.state==='done'){
+    doneLinks(t.result,t.job).forEach(function(l){
+      var a=document.createElement('a');a.href=l.href;a.textContent=l.label;
+      if(l.blank){a.target='_blank';a.rel='noopener';}
+      li.appendChild(a);
+    });
+  }
+  if(t.state==='queued'||t.state==='running'){
+    var c=document.createElement('button');
+    c.type='button';c.textContent='Cancel';c.className='task-cancel';
+    c.setAttribute('aria-label','Cancel '+t.label);
+    c.onclick=function(){
+      c.disabled=true;
+      fetch('/api/task/'+encodeURIComponent(t.id)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:'{}'}).then(pollTasks);
+    };
+    li.appendChild(c);
+  }
+  return li;
+}
+var tasksTimer=null,lastTasks='';
+function pollTasks(){
+  clearTimeout(tasksTimer);
+  if(!tb||document.hidden)return;
+  fetch('/api/tasks').then(function(r){return r.json()}).then(function(j){
+    var list=j.tasks||[];
+    var active=list.some(function(t){return t.state==='queued'||t.state==='running'});
+    var key=JSON.stringify(list);
+    if(key!==lastTasks){
+      lastTasks=key;
+      tb.textContent='';
+      if(list.length){
+        var ul=document.createElement('ul');
+        list.forEach(function(t){ul.appendChild(taskLine(t))});
+        tb.appendChild(ul);
+      }
+      tb.hidden=!list.length;
+      tb.classList.toggle('is-active',active);
+    }
+    tasksTimer=setTimeout(pollTasks,active?2000:15000);
+  }).catch(function(){tasksTimer=setTimeout(pollTasks,15000)});
+}
+document.addEventListener('visibilitychange',function(){if(document.hidden)clearTimeout(tasksTimer);else pollTasks();});
+pollTasks();
 var fd=document.querySelector('details.filter-disclosure');
 if(fd&&window.innerWidth<=860&&fd.dataset.hasFilters==='0')fd.removeAttribute('open');
 })();
@@ -253,7 +314,8 @@ def layout(title, body, token, current="", sub="", onboarding_mode=False):
         f'<header><div class="header-inner"><div class="brand-block"><h1>offerbound {_e(title)}</h1>'
         f'<div class="meta">{_e(sub)}</div></div>{nav_html}</div></header>'
         f'<main id="main-content"><div id="live-status" class="status-bar" role="status" aria-live="polite" hidden></div>'
-        f'{body}</main><script>{_JS}</script></body></html>'
+        f'{body}</main><div id="task-bar" class="task-bar" role="status" aria-live="polite" hidden></div>'
+        f'<script>{_JS}</script></body></html>'
     )
 
 

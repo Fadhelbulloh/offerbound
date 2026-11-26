@@ -71,6 +71,21 @@ code { background: var(--surface-inset); padding: .1rem .35rem; border-radius: 4
 .status-bar.is-err { border-color: var(--err-border); background: var(--err-bg); color: var(--err-text); }
 .status-bar a { color: inherit; font-weight: 700; text-decoration: underline; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; padding: 0 .35rem; }
 
+.task-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; max-height: 40vh; overflow-y: auto;
+  background: rgba(26, 30, 29, .97); border-top: 1px solid var(--border-strong); backdrop-filter: blur(8px);
+  font-size: .84rem; padding: .35rem 1.25rem; padding-bottom: max(.35rem, env(safe-area-inset-bottom));
+}
+.task-bar[hidden] { display: none; }
+.task-bar.is-active { border-top-color: var(--lane-border); }
+.task-bar ul { list-style: none; margin: 0 auto; padding: 0; max-width: 1140px; display: flex; flex-direction: column; gap: .2rem; }
+.task-bar li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; min-height: 32px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.task-bar li.task-running { color: var(--lane-text); }
+.task-bar li.task-done { color: var(--ok-text); }
+.task-bar li.task-error { color: var(--err-text); }
+.task-bar li a { color: inherit; font-weight: 700; text-decoration: underline; min-height: 44px; display: inline-flex; align-items: center; }
+.task-bar .task-cancel { margin-left: auto; min-height: 36px; padding: .2rem .7rem; font-size: .8rem; }
+
 .notice, .notice-ok, .error {
   border-radius: var(--radius-sm); padding: .65rem .85rem; margin: 0 0 .85rem; overflow-wrap: anywhere;
 }

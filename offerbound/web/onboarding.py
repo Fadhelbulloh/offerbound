@@ -485,8 +485,7 @@ def finish_save(cfg, form):
         return [f"Complete the remaining steps first: {', '.join(missing)}."]
     srv = CTX["server"]
     db.set_meta(srv.conn, "last_daily", datetime.now().isoformat())
-    res = srv.enqueue(lambda: pipeline.run_daily(srv.conn, cfg))
-    srv.last_fetch_task = res["task"]
+    srv.enqueue_fetch(cfg)
     return []
 
 

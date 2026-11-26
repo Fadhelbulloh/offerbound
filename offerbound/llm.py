@@ -1,5 +1,6 @@
 import json
 import re
+import threading
 from importlib.resources import files
 
 import requests
@@ -19,6 +20,24 @@ class BadOutput(LLMError):
 
 class TruncatedOutput(LLMError):
     pass
+
+
+class Cancelled(LLMError):
+    pass
+
+
+_local = threading.local()
+
+
+def set_cancel(event):
+    """Cooperative stop flag for the current thread, checked before every LLM call (not mid-request)."""
+    _local.cancel = event
+
+
+def check_cancel():
+    ev = getattr(_local, "cancel", None)
+    if ev is not None and ev.is_set():
+        raise Cancelled("cancelled")
 
 def strip_think(text) -> str:
     if not text:
@@ -86,6 +105,7 @@ def _messages(prompt: str, system: str | None) -> list:
     return ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
 
 def complete(feature: str, prompt: str, system: str | None = None, max_tokens: int = 1024, temperature: float = 0.3) -> str:
+    check_cancel()
     cfg_llm = config.llm_for(config.load(), feature)
     text, finish = _request(cfg_llm, _messages(prompt, system), max_tokens, temperature)
     if finish == "length":

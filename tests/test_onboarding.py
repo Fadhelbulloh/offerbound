@@ -296,7 +296,7 @@ def test_step7_pdf_status(srv):
 
 def test_step8_runs_first_fetch(srv, httpd, cfg, monkeypatch):
     calls = []
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: calls.append(1) or pipeline.FetchResult())
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c, **kw: calls.append(1) or pipeline.FetchResult())
     cfg["onboarding"]["done_steps"] = list(range(1, 8))
     config.save(cfg)
     r = post_form(srv, "/onboarding/8", {})
@@ -335,7 +335,7 @@ def _walk(srv, start, limit=12):
 def test_wizard_skips_done_steps_after_jump_ahead(srv, cfg, monkeypatch):
     calls = []
     monkeypatch.setattr(llm, "ping", lambda c: (True, "ok"))
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: calls.append(1) or pipeline.FetchResult())
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c, **kw: calls.append(1) or pipeline.FetchResult())
     cfg["onboarding"]["done_steps"] = []
     config.save(cfg)
     for n in (1, 2, 3):
@@ -352,7 +352,7 @@ def test_wizard_skips_done_steps_after_jump_ahead(srv, cfg, monkeypatch):
 
 
 def test_finish_requires_other_steps(srv, cfg, monkeypatch):
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: 1 / 0)
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c, **kw: 1 / 0)
     cfg["onboarding"]["done_steps"] = [1, 2, 3]
     config.save(cfg)
     r = post_form(srv, "/onboarding/8", {})

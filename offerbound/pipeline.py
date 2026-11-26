@@ -51,8 +51,10 @@ def _fetch(conn, cfg):
     return result
 
 
-def run_daily(conn, cfg):
+def run_daily(conn, cfg, progress=None):
     with _lock:
+        if progress:
+            progress("fetching sources")
         result = run_fetch(conn, cfg)
-        rank.rank_pending(conn, cfg)
+        rank.rank_pending(conn, cfg, progress=progress)
     return result

@@ -151,14 +151,14 @@ def test_static_css(srv):
 def _poll(srv, task):
     for _ in range(50):
         rec = json.loads(get(srv, f"/api/task/{task}").body)
-        if rec["state"] in ("done", "error"):
+        if rec["state"] in ("done", "error", "cancelled"):
             return rec
         time.sleep(0.02)
     raise AssertionError("task never finished")
 
 
 def test_fetch_queued(srv, monkeypatch):
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: pipeline.FetchResult(fetched=3, inserted=2))
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: pipeline.FetchResult(fetched=3, inserted=2))
     r = post(srv, "/api/fetch", {}, token=srv[2])
     assert r.status == 200
     body = json.loads(r.body)
@@ -188,6 +188,73 @@ def test_task_error_no_traceback(srv, ranked_job, monkeypatch):
     body = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
     rec = _poll(srv, body["task"])
     assert rec["state"] == "error" and rec["error"] == "Upload your CV first"
+
+
+def test_tasks_endpoint_shape_no_secrets(srv, cfg, ranked_job, monkeypatch):
+    cfg["llm"]["default"].update(base_url="http://llm.test/v1", model="gpt-x")
+    cfg["llm"]["features"]["tailor"] = {"model": "big", "api_key": "sk-tailor-zzzz"}
+    config.save(cfg)
+    monkeypatch.setattr(tailor, "tailor", lambda conn, c, jid: {"cv": "x", "cover": "y"})
+    body = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    _poll(srv, body["task"])
+    raw = get(srv, "/api/tasks").body
+    assert "sk-" not in raw and "zzzz" not in raw and "abcd" not in raw
+    t = json.loads(raw)["tasks"][0]
+    assert t["id"] == body["task"] and t["kind"] == "tailor" and t["feature"] == "tailor"
+    assert t["label"] == "Tailor CV for Acme Corp — Backend Engineer" and t["model"] == "big" and t["host"] == "llm.test"
+    assert t["state"] == "done" and t["started_at"] and t["finished_at"] and "elapsed" in t
+    assert "fn" not in t and "cancel" not in t and "api_key" not in raw
+    one = json.loads(get(srv, f"/api/task/{body['task']}").body)
+    assert "fn" not in one and one["state"] == "done"
+
+
+def test_task_bar_on_every_page(srv, cfg):
+    for path in ("/", "/settings", "/onboarding/4"):
+        body = get(srv, path).body
+        assert 'id="task-bar" class="task-bar" role="status" aria-live="polite"' in body and "/api/tasks" in body
+
+
+def test_cancel_queued_task(srv, httpd, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: gate.wait(5) or pipeline.FetchResult())
+    first = json.loads(post(srv, "/api/fetch", {}, token=srv[2]).body)["task"]
+    httpd.tasks[first]["kind"] = "other"  # so the second fetch is not deduped against it
+    second = json.loads(post(srv, "/api/fetch", {}, token=srv[2]).body)["task"]
+    assert json.loads(get(srv, "/api/tasks").body)["tasks"][1]["state"] == "queued"
+    assert post(srv, f"/api/task/{second}/cancel", {}).status == 403
+    r = post(srv, f"/api/task/{second}/cancel", {}, token=srv[2])
+    assert r.status == 200 and json.loads(r.body)["state"] == "cancelled"
+    gate.set()
+    assert _poll(srv, first)["state"] == "done"
+    assert json.loads(get(srv, f"/api/task/{second}").body)["state"] == "cancelled"
+    assert post(srv, "/api/task/nope/cancel", {}, token=srv[2]).status == 404
+
+
+def test_cancel_running_rank_stops_before_next_job(srv, httpd, conn, monkeypatch):
+    from offerbound import llm, rank
+    for i in range(3):
+        _seed(conn, title=f"Role {i}")
+    started, calls = threading.Event(), []
+    paths.file("cv").mkdir(parents=True, exist_ok=True)
+    paths.file("cv", "cv.md").write_text("# Ada")
+
+    def fake(feature, prompt, **kw):
+        calls.append(1)
+        started.set()
+        time.sleep(0.05)
+        return {"score": 50, "reason": "ok"}
+
+    monkeypatch.setattr(llm, "complete_json", fake)
+    monkeypatch.setattr(pipeline, "run_fetch", lambda conn, cfg: pipeline.FetchResult())
+    tid = json.loads(post(srv, "/api/fetch", {}, token=srv[2]).body)["task"]
+    assert started.wait(2)
+    r = post(srv, f"/api/task/{tid}/cancel", {}, token=srv[2])
+    assert json.loads(r.body)["state"] == "running"
+    rec = _poll(srv, tid)
+    assert rec["state"] == "cancelled" and len(calls) == 1
+    assert len(db.pending_rank(conn)) == 2
+    tasks = json.loads(get(srv, "/api/tasks").body)["tasks"]
+    assert tasks[0]["state"] == "cancelled" and tasks[0]["progress"] is None
 
 
 def test_api_bad_status_json_error(srv, ranked_job):

@@ -70,18 +70,25 @@ def parse(payload):
     return score, reason, lane, eligibility, evidence if eligibility else None
 
 
-def rank_pending(conn, cfg, limit=200):
+def rank_pending(conn, cfg, limit=200, progress=None):
     pending = db.pending_rank(conn, limit)
     if not pending:
         return 0
     cv, profile, prefs = cv_text(), cfg["profile"], cfg["preferences"]
     system = system_prompt(profile)
     ranked = 0
-    for row in pending:
+    for i, row in enumerate(pending):
+        llm.check_cancel()
+        if progress:
+            progress(f"ranked {i}/{len(pending)}")
         try:
             payload = llm.complete_json("rank", build_prompt(row, cv, profile, prefs), system=system, max_tokens=800)
             db.set_rank(conn, row["id"], *parse(payload))
             ranked += 1
+        except llm.Cancelled:
+            raise
         except Exception as exc:
             db.set_rank_error(conn, row["id"], str(exc)[:200])
+    if progress:
+        progress(f"ranked {len(pending)}/{len(pending)}")
     return ranked

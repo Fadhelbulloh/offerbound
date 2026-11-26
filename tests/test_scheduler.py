@@ -35,7 +35,7 @@ def _done_cfg():
 def test_tick_runs_daily_and_weekly(monkeypatch):
     _done_cfg()
     calls = []
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: pipeline.FetchResult(inserted=2, updated=1, screened_out=3, errors=["x: boom"]))
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: pipeline.FetchResult(inserted=2, updated=1, screened_out=3, errors=["x: boom"]))
     monkeypatch.setattr(telegram, "send", lambda cfg, text: calls.append(text))
     monkeypatch.setattr(sponsors, "refresh", lambda: calls.append("refresh"))
     conn = db.connect()
@@ -52,7 +52,7 @@ def test_tick_runs_daily_and_weekly(monkeypatch):
 
 
 def test_tick_skips_when_onboarding_incomplete(monkeypatch):
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: 1 / 0)
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
     conn = db.connect()
     scheduler.tick(conn, 8787, now=dt("2026-11-26 07:05"))
     assert db.get_meta(conn, "last_daily") is None
@@ -60,7 +60,7 @@ def test_tick_skips_when_onboarding_incomplete(monkeypatch):
 
 def test_tick_swallows_errors(monkeypatch):
     _done_cfg()
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: 1 / 0)
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
     monkeypatch.setattr(sponsors, "refresh", lambda: None)
     conn = db.connect()
     scheduler.tick(conn, 8787, now=dt("2026-11-26 07:05"))
@@ -68,7 +68,7 @@ def test_tick_swallows_errors(monkeypatch):
 
 def test_tick_skips_daily_after_onboarding_stamp(monkeypatch):
     _done_cfg()
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: 1 / 0)
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
     monkeypatch.setattr(sponsors, "refresh", lambda: None)
     conn = db.connect()
     db.set_meta(conn, "last_daily", dt("2026-11-26 07:03").isoformat())
