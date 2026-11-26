@@ -12,10 +12,6 @@ def playwright_available():
     return importlib.util.find_spec("playwright") is not None
 
 
-def from_manual(company, title, description=None, location=None, url=None):
-    return normalize.normalize(dict(source="manual", company=company, title=title, description=description,
-                                    location=location, url=url))
-
 
 def build_extraction_prompt(page_text, url):
     return "URL: " + str(url or "") + "\n\nJOB TEXT:\n" + (page_text or "")[:_MAX_PAGE]

@@ -62,7 +62,7 @@ def test_parse_rejects_missing_score():
 def test_parse_lane_and_eligibility():
     out = rank.parse({"score": 80, "reason": "r", "lane": "remote", "eligibility": "confirmed", "evidence": "hire worldwide"})
     assert out == (80, "r", "remote", "confirmed", "hire worldwide")
-    assert rank.parse({"score": 80, "lane": "remote_id", "eligibility": "confirmed"})[2:] == (None, None, None)
+    assert rank.parse({"score": 80, "lane": "onsite", "eligibility": "confirmed"})[2:] == (None, None, None)
     assert rank.parse({"score": 80, "eligibility": "nope", "evidence": "x"})[3:] == (None, None)
 
 

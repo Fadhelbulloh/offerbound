@@ -150,7 +150,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, rec)
         if path.startswith("/out/"):
             target = _safe_child(paths.file("out"), path[5:])
-            return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"))
+            return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"),
+                              extra={"Content-Security-Policy": "sandbox"})
         if path.startswith("/static/"):
             target = _safe_child(Path(str(_STATIC)), path[8:])
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"))

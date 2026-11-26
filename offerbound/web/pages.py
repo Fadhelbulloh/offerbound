@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from .. import config
 from ..sources import SOURCES
 
-_LANES = {"remote": "Global Remote", "relocation": "Relocation", "remote_id": "Remote ID"}
+_LANES = {"remote": "Global Remote", "relocation": "Relocation"}
 _ELIG = {"confirmed": ("Confirmed", "chip-ok"), "likely": ("Likely", "chip-warn"), "unclear": ("Unclear", "chip-muted"),
          "ineligible": ("Ineligible", "chip-err")}
 _NAV = (("digest", "/"), ("all", "/all"), ("applied", "/applied"), ("sources", "/sources"), ("settings", "/settings"))

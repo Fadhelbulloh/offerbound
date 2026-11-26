@@ -55,7 +55,7 @@ def load() -> dict:
     if not p.exists():
         return copy.deepcopy(DEFAULTS)
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         data = None
     if not isinstance(data, dict):

@@ -204,3 +204,10 @@ def test_api_add(srv, monkeypatch):
     r = post(srv, "/api/add", {"url": "https://acme.example/j", "text": ""}, token=srv[2])
     assert r.status == 200 and json.loads(r.body) == {"ok": True, "id": 7}
     assert seen == [("https://acme.example/j", None)]
+
+def test_out_is_sandboxed(srv):
+    p = paths.file("out", "1", "qa.html")
+    p.parent.mkdir(parents=True)
+    p.write_text("<p>hi</p>")
+    assert get(srv, "/out/1/qa.html").headers["Content-Security-Policy"] == "sandbox"
+    assert get(srv, "/").headers.get("Content-Security-Policy") is None

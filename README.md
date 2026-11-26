@@ -28,6 +28,8 @@ pipx install 'offerbound[browser]'
 playwright install chromium
 ```
 
+Then set `"browser": {"enabled": true}` in `~/.offerbound/config.json`.
+
 ## First run
 
 ```sh
@@ -37,10 +39,10 @@ offerbound
 Starts a local server on `http://127.0.0.1:8787/` (bound to loopback only) and opens your browser. First run walks through onboarding:
 
 1. About you: CV (PDF or Markdown), contact, location, work authorization, sponsorship need, notice period, private salary floor.
-2. Job preferences: countries, lanes (relocation / remote / local), roles, keywords, minimum score.
+2. Job preferences: countries, lanes (relocation / remote / local), roles, keywords, minimum score, daily fetch time.
 3. LLM connection: any OpenAI-compatible endpoint (OpenAI, OpenRouter, Ollama, LM Studio, ...). Test connection.
 4. Models per feature: default model, optional overrides for extract / rank / tailor / qa.
-5. Sources: toggle boards, add career pages to watch and RSS feeds.
+5. Sources: toggle boards, add career pages to watch.
 6. Telegram (optional): your own bot token + chat ID, or skip.
 7. PDF check: reports whether WeasyPrint works.
 8. Finish: first fetch and rank, then the digest opens.
@@ -67,7 +69,7 @@ Every step can be reopened later from Settings.
 - Tailor: CV and cover letter rendered to PDF (or HTML), passed through an anti-slop check.
 - QA: answers to pasted application questions and an email draft. Salary answers use an LLM estimate; your floor stays local.
 - Status tracking: `new`, `shortlist`, `applied`, `screening`, `rejected`, `offer`, with notes.
-- Scheduler: daily fetch + rank at the time you set, weekly sponsor refresh. Runs only while the app runs.
+- Scheduler: daily fetch + rank at the time set in onboarding step 2 (or Settings), weekly sponsor refresh. Runs only while the app runs.
 
 offerbound never submits an application for you. It prepares material; you apply.
 
@@ -136,7 +138,7 @@ Create a bot with [@BotFather](https://t.me/BotFather), enter the token and your
 /list              top new jobs from the last 24h
 /show <id>         job detail
 /tailor <id>       tailored CV and cover letter
-/qa <id>           then paste form questions, one per line
+/qa <id>           followed by the form questions on the next lines of the same message
 /add <url or text> add a posting
 /note <id> <text>  add a note
 /shortlist <id>    mark as shortlist (also /applied /screening /rejected /offer)
