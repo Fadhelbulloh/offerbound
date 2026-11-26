@@ -1,9 +1,6 @@
-import sys
-import types
-
 import pytest
 
-from offerbound import ats, http, watch
+from offerbound import ats, db, http, watch
 from offerbound.normalize import normalize
 
 def job(company, title):
@@ -47,17 +44,11 @@ def test_resolve_page_fetch_error(monkeypatch):
         watch.resolve("https://example.com/careers")
 
 def test_fetch_watched(monkeypatch):
-    rows = [
-        {"id": 1, "company": "Acme", "career_url": "https://x", "kind": "greenhouse", "board_id": "acme", "enabled": 1},
-        {"id": 2, "company": "Off", "career_url": "https://y", "kind": "lever", "board_id": "off", "enabled": 0},
-        {"id": 3, "company": "Broken", "career_url": "https://z", "kind": "ashby", "board_id": "broken", "enabled": 1},
-    ]
-    runs = []
-    fake_db = types.SimpleNamespace(
-        watches=lambda conn: rows,
-        record_source_run=lambda conn, source, ok, count, error: runs.append((source, ok, count, error)),
-    )
-    monkeypatch.setitem(sys.modules, "offerbound.db", fake_db)
+    conn = db.connect()
+    db.add_watch(conn, "Acme", "https://x", "greenhouse", "acme")
+    off = db.add_watch(conn, "Off", "https://y", "lever", "off")
+    db.set_watch_enabled(conn, off, False)
+    db.add_watch(conn, "Broken", "https://z", "ashby", "broken")
 
     def fake_board(kind, board_id, company_hint=None):
         if board_id == "broken":
@@ -65,6 +56,9 @@ def test_fetch_watched(monkeypatch):
         return [job(company_hint, "Engineer"), job(company_hint, "Designer")]
     monkeypatch.setattr(ats, "fetch_board", fake_board)
 
-    jobs = watch.fetch_watched("conn")
+    jobs = watch.fetch_watched(conn)
     assert [j.company for j in jobs] == ["Acme", "Acme"]
-    assert runs == [("watch:Acme", True, 2, None), ("watch:Broken", False, 0, "RuntimeError: down")]
+    runs = db.last_source_runs(conn)
+    assert (runs["watch:Acme"]["ok"], runs["watch:Acme"]["count"], runs["watch:Acme"]["error"]) == (1, 2, None)
+    assert (runs["watch:Broken"]["ok"], runs["watch:Broken"]["count"], runs["watch:Broken"]["error"]) == (0, 0, "RuntimeError: down")
+    assert "watch:Off" not in runs
