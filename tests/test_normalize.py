@@ -91,3 +91,7 @@ def test_dedupe_keeps_first():
     result = normalize.dedupe(jobs)
     assert len(result) == 2
     assert result[0].source == "a"
+
+def test_epoch_iso():
+    assert normalize.epoch_iso(0) == "1970-01-01T00:00:00+00:00"
+    assert normalize.epoch_iso("x") is None and normalize.epoch_iso(None) is None

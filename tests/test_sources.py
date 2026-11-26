@@ -105,3 +105,48 @@ def test_user_feed(conn, stub_http):
     assert jobs and all(j.source == "feed:https://x/feed" for j in jobs)
     assert "https://x/off" not in stub_http
     assert db.last_source_runs(conn)["feed:https://x/feed"]["count"] == len(jobs)
+
+_CARD = (
+    '<li class="job-item"><a href="/jobs/{slug}" class="job-item__title">{title}</a>'
+    '<div class="job-item__contract-type">{company}</div><ul>'
+    '<li><span>Apply from Abroad</span></li><li><span>{tag}</span></li></ul></li>'
+)
+
+def _listing(*cards):
+    return "<ul>" + "".join(_CARD.format(**c) for c in cards) + "</ul>"
+
+def _stub_japandev(monkeypatch, listing, detail):
+    monkeypatch.setattr(http, "get_text", lambda url: listing if url.endswith("relocation") else detail(url))
+
+def test_japandev_tags_beyond_first_li(monkeypatch):
+    listing = _listing(
+        {"slug": "a", "title": "A", "company": "Co", "tag": "Japanese Required"},
+        {"slug": "b", "title": "B", "company": "Co", "tag": "Full Remote"},
+    )
+    _stub_japandev(monkeypatch, listing, lambda url: "")
+    jobs = SOURCES["japandev"].fetch()
+    assert [j.title for j in jobs] == ["B"]
+    assert jobs[0].remote_type == "remote"
+
+def test_japandev_detail_failure_isolated(monkeypatch):
+    listing = _listing(
+        {"slug": "a", "title": "A", "company": "Co", "tag": "x"},
+        {"slug": "b", "title": "B", "company": "Co", "tag": "x"},
+    )
+
+    def detail(url):
+        if url.endswith("/a"):
+            raise RuntimeError("boom")
+        return (FIXTURES / "japandev_job.html").read_text()
+
+    _stub_japandev(monkeypatch, listing, detail)
+    jobs = SOURCES["japandev"].fetch()
+    assert [j.title for j in jobs] == ["A", "B"]
+    assert jobs[0].location == "Japan, Japan" and jobs[1].location == "Tokyo, Japan"
+
+def test_japandev_joblocation_list(monkeypatch):
+    listing = _listing({"slug": "a", "title": "A", "company": "Co", "tag": "x"})
+    detail = ('<script type="application/ld+json">{"@type": "JobPosting", "jobLocation": '
+              '[{"address": {"addressLocality": "Osaka"}}]}</script>')
+    _stub_japandev(monkeypatch, listing, lambda url: detail)
+    assert SOURCES["japandev"].fetch()[0].location == "Osaka, Japan"
