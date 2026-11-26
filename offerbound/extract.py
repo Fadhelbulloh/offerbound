@@ -1,5 +1,4 @@
 import importlib.util
-from dataclasses import dataclass
 
 from . import ats, db, filters, http, llm, normalize, sponsors
 from .normalize import strip_html
@@ -7,13 +6,6 @@ from .normalize import strip_html
 _MAX_PAGE = 12000
 _MIN_TEXT = 200
 _REMOTE = ("remote", "hybrid", "onsite")
-
-
-@dataclass
-class ExtractResult:
-    raw: dict | None
-    tier: str
-    error: str | None = None
 
 
 def playwright_available():
@@ -53,7 +45,10 @@ def extract_readability(url):
     from readability import Document
 
     html = http.get_text(url)
-    text = strip_html(Document(html).summary())
+    try:
+        text = strip_html(Document(html).summary())
+    except Exception:
+        text = ""
     if len(text) < _MIN_TEXT:
         text = strip_html(html)
     return _llm_extract(text, url) if len(text) >= _MIN_TEXT else None
@@ -78,6 +73,7 @@ def _from_url(cfg, url):
     if ats.detect(url):
         job = ats.fetch_one(url)
         if job:
+            job.source = "manual"
             return job
     job = extract_readability(url)
     if job is None and playwright_available() and cfg.get("browser", {}).get("enabled"):

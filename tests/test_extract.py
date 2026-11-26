@@ -75,7 +75,8 @@ def test_ats_url_uses_fetch_one(conn, stub_llm, spy_http, monkeypatch):
                         company="Acme", title="SRE", url=url)
     monkeypatch.setattr(ats, "fetch_one", lambda u: job if u == url else None)
     jid = extract.add(conn, CFG, url, None)
-    assert db.get_job(conn, jid)["title"] == "SRE"
+    row = db.get_job(conn, jid)
+    assert row["title"] == "SRE" and row["source"] == "manual"
     assert spy_http.calls == [] and stub_llm == []
 
 
@@ -89,6 +90,13 @@ def test_readability_path(conn, stub_llm, spy_http):
 
 def test_too_short_page_raises(conn, stub_llm, spy_http):
     spy_http.text = "<html><body>loading</body></html>"
+    with pytest.raises(ValueError, match="paste it instead"):
+        extract.add(conn, CFG, "https://acme.example/careers/1", None)
+    assert stub_llm == []
+
+
+def test_empty_page_raises(conn, stub_llm, spy_http):
+    spy_http.text = ""
     with pytest.raises(ValueError, match="paste it instead"):
         extract.add(conn, CFG, "https://acme.example/careers/1", None)
     assert stub_llm == []
