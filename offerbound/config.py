@@ -35,8 +35,15 @@ DEFAULTS = {
     "sources": {"enabled": {}, "feeds": []},
     "telegram": {"enabled": False, "bot_token": "", "chat_id": ""},
     "schedule": {"daily_fetch": "07:00"},
+    "browser": {"enabled": False},
     "onboarding": {"done_steps": []},
 }
+
+
+def _merge(base, over):
+    for k, v in over.items():
+        base[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
 
 
 def _path():
@@ -48,7 +55,7 @@ def load() -> dict:
     if not p.exists():
         return copy.deepcopy(DEFAULTS)
     try:
-        return json.loads(p.read_text())
+        return _merge(copy.deepcopy(DEFAULTS), json.loads(p.read_text()))
     except json.JSONDecodeError:
         p.replace(p.with_name("config.json.bad"))
         return copy.deepcopy(DEFAULTS)
