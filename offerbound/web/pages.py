@@ -120,6 +120,25 @@ function call(api,body,b){
   });
 }
 document.addEventListener('click',function(e){
+  var add=e.target.closest('.row-add');
+  if(add){
+    var fs=add.closest('[data-rows]'),tpl=fs.querySelector('template');
+    var node=tpl.content.firstElementChild.cloneNode(true);
+    fs.insertBefore(node,tpl);
+    node.querySelector('input').focus();
+    return;
+  }
+  var rm=e.target.closest('.row-remove');
+  if(rm){
+    var box=rm.closest('[data-rows]'),item=rm.closest('.row-item');
+    var items=box.querySelectorAll(':scope > .row-item');
+    if(items.length>1){
+      var next=item.nextElementSibling&&item.nextElementSibling.classList.contains('row-item')?item.nextElementSibling:item.previousElementSibling;
+      item.remove();
+      (next&&next.querySelector('input')||box.querySelector('.row-add')).focus();
+    }else{item.querySelector('input').value='';item.querySelector('input').focus();}
+    return;
+  }
   var p=e.target.closest('button[data-preset-url]');
   if(p){
     var f=p.closest('form');if(!f)return;

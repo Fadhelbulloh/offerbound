@@ -33,14 +33,15 @@ def _post_raw(srv, path, body, ctype, headers=None):
 
 def post_form(srv, path, fields, token=True):
     data = {**fields, "ob_token": srv[2]} if token else fields
-    return _post_raw(srv, path, urlencode(data).encode(), "application/x-www-form-urlencoded")
+    return _post_raw(srv, path, urlencode(data, doseq=True).encode(), "application/x-www-form-urlencoded")
 
 
 def post_multipart(srv, path, fields, files):
     b = "xxBOUNDARYxx"
     out = b""
     for k, v in {**fields, "ob_token": srv[2]}.items():
-        out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+        for one in (v if isinstance(v, list) else [v]):
+            out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{one}\r\n'.encode()
     for k, (fn, data) in files.items():
         out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\n'.encode()
         out += b"Content-Type: application/octet-stream\r\n\r\n" + data + b"\r\n"
@@ -101,13 +102,26 @@ def test_hand_broken_config_recovers(srv):
 
 def test_salary_floor_saved_locally_only(srv):
     r = post_form(srv, "/onboarding/1", {"cv_text": "# Ada\nGo dev", "name": "Ada", "salary_floor": "5000",
-                                         "work_authorization": "ID, EU", "needs_sponsorship": "on", "links": "a\nb"})
+                                         "work_authorization": "ID, EU", "needs_sponsorship": "on", "links": ["a", "b"]})
     assert r.status == 302 and r.headers["Location"] == "/onboarding/2"
     p = config.load()["profile"]
     assert p["salary_floor"] == 5000 and p["name"] == "Ada" and p["needs_sponsorship"] is True
     assert p["work_authorization"] == ["id", "eu"] and p["links"] == ["a", "b"]
     assert paths.file("cv", "cv.md").read_text().startswith("# Ada")
     assert _done() == [1]
+
+def test_links_rows_repeated_field(srv):
+    base = {"cv_text": "# Ada", "name": "Ada"}
+    r = post_form(srv, "/onboarding/1", {**base, "links": ["https://a.example", "", "  ", "https://b.example"]})
+    assert r.status == 302 and config.load()["profile"]["links"] == ["https://a.example", "https://b.example"]
+    r = post_form(srv, "/onboarding/1", {**base, "links": "https://only.example"})
+    assert r.status == 302 and config.load()["profile"]["links"] == ["https://only.example"]
+    r = post_multipart(srv, "/onboarding/1", {**base, "links": ["https://m1.example", "https://m2.example"]}, {})
+    assert r.status == 302 and config.load()["profile"]["links"] == ["https://m1.example", "https://m2.example"]
+    body = get(srv, "/onboarding/1").body
+    assert body.count('name="links"') == 3 and 'value="https://m2.example"' in body
+    assert "<template" in body and 'aria-label="Remove link"' in body and "+ Add link" in body
+    assert 'value="<script>"' not in post_form(srv, "/onboarding/1", {"cv_text": "", "links": ["<script>"]}).body
 
 
 def test_step1_requires_cv(srv):

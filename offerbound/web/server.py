@@ -316,9 +316,11 @@ def _form(raw, ctype):
             if not name:
                 continue
             data = part.get_payload(decode=True) or b""
-            out[name] = (part.get_filename() or "", data) if part.get_filename() is not None else data.decode("utf-8", "replace")
+            val = (part.get_filename() or "", data) if part.get_filename() is not None else data.decode("utf-8", "replace")
+            out[name] = out[name] + [val] if isinstance(out.get(name), list) else [out[name], val] if name in out else val
         return out
-    return {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
+    return {k: v[0] if len(v) == 1 else v
+            for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
 
 
 class Server(ThreadingHTTPServer):

@@ -51,12 +51,23 @@ def _csv(s):
     return [x.strip() for x in (s or "").split(",") if x.strip()]
 
 
-def _lines(s):
-    return [x.strip() for x in (s or "").splitlines() if x.strip()]
-
-
 def _val(form, key, default):
     return form[key] if form and key in form else default
+
+
+def _many(form, key, default=()):
+    v = _val(form, key, list(default))
+    return [x.strip() for x in (v if isinstance(v, list) else [v]) if x and x.strip()]
+
+
+def _rows(name, label, values, hint="", placeholder="", extra="", item="item"):
+    def row(v):
+        return (f'<div class="row-item"><input type="text" name="{name}" value="{_a(v)}"{ph}{extra} aria-label="{_a(label)}">'
+                f'<button type="button" class="row-remove" aria-label="Remove {_a(item)}">&times;</button></div>')
+    ph = f' placeholder="{_a(placeholder)}"' if placeholder else ""
+    h = f'<small class="meta">{_e(hint)}</small>' if hint else ""
+    return (f'<fieldset class="rows" data-rows><legend>{_e(label)}</legend>{"".join(row(v) for v in values or [""])}'
+            f'<template>{row("")}</template><button type="button" class="row-add">+ Add {_e(item)}</button>{h}</fieldset>')
 
 
 def _pdf_text(data):
@@ -87,8 +98,8 @@ def you_render(cfg, form):
         + _inp("location_country", "Country you live in", v("location_country", p["location_country"]),
                placeholder="e.g. Indonesia…", autocomplete="country-name")
         + "</div>"
-        + _ta("links", "Portfolio & profile links (one per line)", v("links", "\n".join(p["links"])), 3,
-              placeholder="https://github.com/username\nhttps://example.com…")
+        + _rows("links", "Portfolio & profile links", _many(form, "links", p["links"]),
+                placeholder="https://github.com/username…", extra=' inputmode="url" spellcheck="false"', item="link")
         + '<div class="form-grid">'
         + _inp("work_authorization", "Countries authorised to work in (comma separated)",
                v("work_authorization", ", ".join(p["work_authorization"])),
@@ -131,7 +142,7 @@ def you_save(cfg, form):
     out.write_text(text + "\n", encoding="utf-8")
     cfg["profile"].update(
         name=form.get("name", "").strip(), email=form.get("email", "").strip(), phone=form.get("phone", "").strip(),
-        links=_lines(form.get("links")), location_country=form.get("location_country", "").strip(),
+        links=_many(form, "links"), location_country=form.get("location_country", "").strip(),
         work_authorization=[x.lower() for x in _csv(form.get("work_authorization"))],
         needs_sponsorship="needs_sponsorship" in form, notice_period=form.get("notice_period", "").strip(),
         salary_floor=int(floor) if floor else None, cv_file="cv/cv.md",
