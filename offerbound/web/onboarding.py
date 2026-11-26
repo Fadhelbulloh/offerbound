@@ -99,7 +99,47 @@ def _countries(form, key):
 
 def _pdf_text(data):
     from pypdf import PdfReader
-    return "\n\n".join((p.extract_text() or "").strip() for p in PdfReader(io.BytesIO(data)).pages)
+    out = []
+    for p in PdfReader(io.BytesIO(data)).pages:
+        try:
+            out.append(p.extract_text(extraction_mode="layout") or "")
+        except Exception:
+            out.append(p.extract_text() or "")
+    return "\f".join(out)
+
+
+_BULLET_RE = re.compile(r"^[•●▪◦‣–\-*]\s*(?=\S)")
+_PAGE_NO_RE = re.compile(r"(?:page\s*)?\d+(?:\s*(?:of|/)\s*\d+)?", re.I)
+
+
+def _is_heading(line):
+    letters = [c for c in line if c.isalpha()]
+    return (0 < len(line) <= 40 and len(letters) >= 2 and line[-1] not in ".:;!?,"
+            and sum(c.isupper() for c in letters) / len(letters) >= 0.8)
+
+
+def _clean_cv_text(text):
+    pages = [[re.sub(r"[ \t]+", " ", ln).strip() for ln in pg.splitlines()] for pg in text.split("\f")]
+    pages = [[ln for ln in pg if not _PAGE_NO_RE.fullmatch(ln)] for pg in pages]
+    common = set.intersection(*({ln for ln in pg if ln} for pg in pages)) if len(pages) > 1 else set()
+    lines, name = [], None
+    for ln in (ln for pg in pages for ln in pg if ln not in common):
+        if ln and name is None:
+            name = ln
+            ln = "# " + (ln.title() if ln.isupper() else ln)
+        elif _BULLET_RE.match(ln):
+            ln = "- " + _BULLET_RE.sub("", ln)
+        elif _is_heading(ln):
+            ln = "## " + ln.title()
+        if ln and lines and lines[-1] and lines[-1][0] != "#" and lines[-1][-1] not in ".:;!?" and ln[0].islower():
+            lines[-1] += " " + ln
+        elif ln or (lines and lines[-1]):
+            lines.append(ln)
+    return "\n".join(lines).strip()
+
+
+def _pdf_markdown(data):
+    return _clean_cv_text(_pdf_text(data))
 
 
 def _cv_text():
@@ -151,7 +191,7 @@ def you_save(cfg, form):
             return ["Upload a .pdf, .md or .txt file."]
         if ext == "pdf":
             try:
-                form["cv_text"] = _pdf_text(data)
+                form["cv_text"] = _pdf_markdown(data)
             except Exception as exc:
                 return [f"Could not read PDF: {type(exc).__name__}"]
         else:
