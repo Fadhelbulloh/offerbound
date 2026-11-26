@@ -512,7 +512,7 @@ def pdf_render(cfg, form):
 
 def finish_render(cfg, form):
     return (
-        "<div class=\"card\"><p>Setup is complete. Clicking <strong>Finish and fetch jobs</strong> starts your first background fetch and ranking pass, then opens your Digest automatically.</p></div>"
+        '<div class="finish-summary"><p>Setup is complete. Clicking <strong>Finish and fetch jobs</strong> starts your first background fetch and ranking pass, then opens your Digest automatically.</p></div>'
     )
 
 
@@ -554,26 +554,40 @@ def page(cfg, n, token, form=None, errors=(), nav=None):
     slug, title, render_step, _ = STEPS[n - 1]
     done = set(cfg["onboarding"]["done_steps"])
     incomplete = config.first_incomplete_step(cfg) is not None
-    nav = "".join(
+    step_nav = "".join(
         f'<li><a href="/onboarding/{i}"'
         f'{" aria-current=\"step\"" if i == n else ""}'
         f'{" class=\"is-done\"" if i in done and i != n else ""}>'
         f'{i}. {_e(t)}{" ✓" if i in done else ""}</a></li>'
         for i, (_, t, _, _) in enumerate(STEPS, 1)
     )
+    progress = "".join(
+        f'<span class="step-seg{" is-current" if i == n else (" is-done" if i in done else "")}"></span>'
+        for i in range(1, len(STEPS) + 1)
+    )
     msgs = "".join(
         f'<p class="notice-ok" role="status">{_e(m)}</p>' if isinstance(m, Notice)
         else f'<p class="error" role="alert">{_e(m)}</p>'
         for m in errors
     )
-    back = "" if incomplete else '<p><a class="btn" href="/settings">Back to Settings</a></p>'
+    back = "" if incomplete else '<p><a class="btn-ghost" href="/settings">← Back to Settings</a></p>'
     enc = ' enctype="multipart/form-data"' if slug == "you" else ""
     label = "Finish and fetch jobs" if slug == "finish" else "Save and continue" if incomplete else "Save and return to Settings"
     poll = f' data-poll-task="{_a(form["_cleanup_task"])}" data-cleanup' if form and form.get("_cleanup_task") else ""
     cleanup_error = '<p id="cleanup-error" class="error" role="alert" hidden></p>' if poll else ""
     body = (
-        f'{back}<nav aria-label="Setup steps"><ol class="steps">{nav}</ol></nav><h2>Step {n} of {len(STEPS)}: {_e(title)}</h2>{msgs}'
-        f'<form method="post" action="/onboarding/{n}"{enc}{poll}><input type="hidden" name="ob_token" value="{_a(token)}">'
-        f'{cleanup_error}{render_step(cfg, form)}<button type="submit" class="primary">{label}</button></form>'
+        '<div class="wizard-shell">'
+        f'{back}<div class="step-progress" aria-hidden="true">{progress}</div>'
+        f'<nav aria-label="Setup steps"><ol class="steps">{step_nav}</ol></nav>'
+        f'<div class="wizard-head"><span class="meta tnum">Step {n} of {len(STEPS)}</span><h2>{_e(title)}</h2></div>{msgs}'
+        f'<form method="post" action="/onboarding/{n}" class="wizard-form"{enc}{poll}><input type="hidden" name="ob_token" value="{_a(token)}">'
+        f'{cleanup_error}{render_step(cfg, form)}'
+        f'<div class="wizard-foot"><button type="submit" class="btn-primary">{label}</button></div></form></div>'
     )
-    return layout(f"setup {n}/{len(STEPS)}", body, token, current="settings", sub=title, onboarding_mode=incomplete)
+    topbar = "" if incomplete else (
+        '<header class="page-topbar">'
+        f'<div class="topbar-left"><h1>Setup · {_e(title)}</h1><span class="topbar-sub tnum">Step {n} of {len(STEPS)}</span></div>'
+        '<div class="topbar-right"><a class="btn-ghost" href="/settings">← Settings</a></div></header>'
+    )
+    return layout(f"setup {n}/{len(STEPS)}", body, token, current="settings", sub=title,
+                  onboarding_mode=incomplete, nav=nav, topbar=topbar)

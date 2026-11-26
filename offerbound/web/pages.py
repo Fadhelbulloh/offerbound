@@ -870,15 +870,51 @@ def _page_href(qs, page_num):
     return "/all?" + urlencode(params)
 
 
+def _job_row(row, cfg=None, applied_page=False):
+    is_seen = bool("seen_at" in row.keys() and row["seen_at"])
+    stage_cls = f' stage-{row["status"]}' if row["status"] in ("shortlist", "applied", "screening", "offer", "rejected") else ""
+    cls = "job-row" + (" is-seen" if is_seen else "") + stage_cls
+    stamp_short, stamp_full = job_stamp(row)
+    via = _via_html(row, cfg)
+    tags = [f'#{row["id"]}', via, f'status: {_e(row["status"])}']
+    unavail = _unavailable_text(row)
+    if unavail:
+        tags.append(unavail)
+    if stamp_short:
+        tags.append(f'<span title="{_a(stamp_full)}">{_e(stamp_short)}</span>')
+    if applied_page and row["applied_at"]:
+        tags.append("applied " + local_time(row["applied_at"]))
+    actions = [f'<a class="btn-sec" href="/job/{row["id"]}">View Details</a>']
+    if row["url"]:
+        actions.append(f'<a class="btn-sec" href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting</a>')
+    actions.append(_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "btn-dark"))
+    actions += _status_buttons(row, _STAGES if applied_page else ("shortlist", "applied", "rejected"))
+    reason = f'<p class="job-row-reason">{_e(row["reason"])}</p>' if row["reason"] else ""
+    evidence = f'<p class="job-row-evidence">Evidence: {_e(row["evidence"])}</p>' if row["evidence"] else ""
+    loc = f' · {_e(row["location"])}' if row["location"] else ""
+    return (
+        f'<article class="{cls}">'
+        f'<div class="job-row-head"><div class="job-row-title-wrap">'
+        f'<span class="unseen-dot" aria-hidden="true"></span>'
+        f'<a class="job-row-title" href="/job/{row["id"]}">{_e(row["title"])}</a></div>'
+        f'{_score_pill(row["score"])}</div>'
+        f'<div class="job-row-co">{_e(row["company"])}{loc}</div>'
+        f'{_chips(row)}{reason}{evidence}'
+        f'<div class="job-row-foot"><div class="tags tnum">{" · ".join(tags)}</div>'
+        f'<div class="actions">{"".join(actions)}</div></div></article>'
+    )
+
+
 def all_jobs(rows, qs=None, cfg=None, token="", nav=None):
     qs = qs or {}
     q = qs.get("q", "").strip()
     status = qs.get("status", "")
+    seen = qs.get("seen", "").strip().lower()
     lane = qs.get("lane", "")
     elig = qs.get("eligibility", "")
     min_score = qs.get("min_score", "").strip()
     days = qs.get("days", "30") or "30"
-    has_filters = any([q, status, lane, elig, min_score, days != "30"])
+    has_filters = any([q, status, seen, lane, elig, min_score, days != "30"])
 
     total = len(rows)
     total_pages = max(1, (total + _PAGE_SIZE - 1) // _PAGE_SIZE)
@@ -892,57 +928,90 @@ def all_jobs(rows, qs=None, cfg=None, token="", nav=None):
     status_opts = [("", "All statuses")] + [(s, s.title()) for s in db.STATUSES]
     lane_opts = [("", "All work setups")] + [(k, v) for k, v in _LANES.items()]
     elig_opts = [("", "All visa signals")] + [(k, v[0]) for k, v in _ELIG.items()]
-    rail = (
-        '<aside class="filter-rail">'
-        f'<details class="filter-disclosure" open data-has-filters="{"1" if has_filters else "0"}">'
-        '<summary><h2>Filter &amp; Search</h2></summary>'
-        '<form method="get" action="/all" class="filter-group">'
-        f'<label>Keyword or company<input type="search" name="q" value="{_a(q)}" placeholder="Search title, company, stack…" autocomplete="off"></label>'
-        + _select("status", "Application status", status_opts, status)
-        + _select("lane", "Work setup (lane)", lane_opts, lane)
+    seen_opts = [("", "All seen states"), ("unseen", "Unseen only"), ("seen", "Seen only")]
+
+    segs = [
+        ("All", "/all", not status and not seen),
+        ("Unseen", "/all?seen=unseen", seen == "unseen" and not status),
+        ("Shortlist", "/all?status=shortlist", status == "shortlist"),
+        ("Applied", "/all?status=applied", status == "applied"),
+    ]
+    seg_html = "".join(
+        f'<a href="{href}" class="seg-link{" is-active" if active else ""}">{label}</a>'
+        for label, href, active in segs
+    )
+    filter_bar = (
+        '<form method="get" action="/all" class="filter-bar" aria-label="Filter jobs">'
+        f'<div class="filter-top"><div class="seg-group" role="group" aria-label="Quick views">{seg_html}</div>'
+        f'<div class="filter-search"><input type="search" name="q" value="{_a(q)}" aria-label="Keyword or company" '
+        'placeholder="Search title, company, stack…" autocomplete="off"></div></div>'
+        '<div class="filter-controls">'
+        + _select("status", "Status", status_opts, status)
+        + _select("seen", "Seen", seen_opts, seen)
+        + _select("lane", "Work setup", lane_opts, lane)
         + _select("eligibility", "Eligibility", elig_opts, elig)
-        + f'<label>Minimum score<input type="number" name="min_score" min="0" max="100" value="{_a(min_score)}" placeholder="Any score…"></label>'
-        + _select("days", "Seen within", _DAYS_OPTIONS, days)
-        + '<div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>'
-        '<a class="btn" href="/all">Reset</a></div>'
-        '</form></details></aside>'
+        + f'<label>Min score<input type="number" name="min_score" min="0" max="100" value="{_a(min_score)}" placeholder="Any"></label>'
+        + _select("days", "Window", _DAYS_OPTIONS, days)
+        + '<div class="filter-actions"><button type="submit" class="btn-primary">Apply</button>'
+        + ('<a class="btn-ghost" href="/all">Reset</a>' if has_filters else "")
+        + '</div></div></form>'
     )
 
     if page_rows:
-        cards = "".join(card(r, cfg, applied_page=r["status"] in _STAGES) for r in page_rows)
+        items = '<div class="job-list">' + "".join(_job_row(r, cfg, applied_page=r["status"] in _STAGES) for r in page_rows) + "</div>"
     elif has_filters:
-        cards = (
-            '<div class="empty-state"><p>No jobs match your active filters.</p>'
-            '<div class="actions"><a href="/all">Reset Filters</a></div></div>'
+        items = (
+            '<div class="empty-state"><h2>No matching roles</h2><p>No jobs match your active filters.</p>'
+            '<div class="actions"><a class="btn-sec" href="/all">Reset Filters</a></div></div>'
         )
     else:
-        cards = (
-            '<div class="empty-state"><p>No jobs stored yet. Run a fetch or add a job manually above.</p>'
-            f'<div class="actions">{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}</div></div>'
+        items = (
+            '<div class="empty-state"><h2>No jobs stored yet</h2><p>Run a fetch or add a job manually above.</p>'
+            f'<div class="actions">{_btn("Fetch Jobs Now", "/api/fetch", {}, "btn-primary")}</div></div>'
         )
 
     pager = ""
     if total_pages > 1:
-        prev_btn = f'<a class="btn" href="{_a(_page_href(qs, page_num - 1))}">Previous</a>' if page_num > 1 else '<span></span>'
-        next_btn = f'<a class="btn" href="{_a(_page_href(qs, page_num + 1))}">Next</a>' if page_num < total_pages else '<span></span>'
-        pager = f'<nav class="pager" aria-label="Pagination">{prev_btn}<span class="meta">Page {page_num} of {total_pages} ({total} jobs)</span>{next_btn}</nav>'
+        prev_btn = f'<a class="btn-sec" href="{_a(_page_href(qs, page_num - 1))}">Previous</a>' if page_num > 1 else '<span></span>'
+        next_btn = f'<a class="btn-sec" href="{_a(_page_href(qs, page_num + 1))}">Next</a>' if page_num < total_pages else '<span></span>'
+        pager = f'<nav class="pager" aria-label="Pagination">{prev_btn}<span class="meta tnum">Page {page_num} of {total_pages} ({total} jobs)</span>{next_btn}</nav>'
 
     days_label = dict(_DAYS_OPTIONS).get(days, "Last 30 days")
-    heading = f"{total} matching jobs ({days_label.lower()})"
-    main_col = f'<section class="workspace-main">{_add_job_box()}<div class="toolbar-row"><h2>{_e(heading)}</h2></div>{cards}{pager}</section>'
-    return layout("all", f'<div class="workspace">{rail}{main_col}</div>', token, current="all", sub=heading)
+    heading = f"{total} matching jobs · {days_label.lower()}"
+    topbar = (
+        '<header class="page-topbar">'
+        f'<div class="topbar-left"><h1>All Jobs</h1><span class="topbar-sub tnum">{_e(heading)}</span></div>'
+        f'<div class="topbar-right">{_btn("Fetch Jobs", "/api/fetch", {}, "btn-primary")}</div></header>'
+    )
+    return layout("all", f"{_add_job_box()}{filter_bar}{items}{pager}", token, current="all", sub=heading, nav=nav, topbar=topbar)
 
 
 def applied(rows, cfg=None, token="", nav=None):
-    empty = (
-        '<div class="empty-state">'
-        '<p>No tracked applications yet. Mark any role as Applied from your Digest or All Jobs to track interviews and offers here.</p>'
-        '<div class="actions"><a href="/">Open Digest</a><a href="/all?status=shortlist">View Shortlist</a></div>'
+    c_app = sum(r["status"] == "applied" for r in rows)
+    c_scr = sum(r["status"] == "screening" for r in rows)
+    c_off = sum(r["status"] == "offer" for r in rows)
+    counts = f"{c_app} applied · {c_scr} screening · {c_off} offer"
+    strip = (
+        '<div class="pipeline-strip tnum">'
+        f'<div class="pipe-stat"><span class="pipe-num">{c_app}</span><span class="pipe-lbl">Applied</span></div>'
+        f'<div class="pipe-stat is-screening"><span class="pipe-num">{c_scr}</span><span class="pipe-lbl">Screening</span></div>'
+        f'<div class="pipe-stat is-offer"><span class="pipe-num">{c_off}</span><span class="pipe-lbl">Offer</span></div>'
         '</div>'
     )
-    cards = "".join(card(r, cfg, applied_page=True) for r in rows) or empty
-    counts = " · ".join(f"{sum(r['status'] == s for r in rows)} {s}" for s in ("applied", "screening", "offer"))
-    return layout("applied", f"<h2>Tracked Applications</h2>{cards}", token, current="applied", sub=counts)
+    empty = (
+        '<div class="empty-state">'
+        '<h2>No tracked applications yet</h2>'
+        '<p>Mark any role as Applied from your Digest or All Jobs to track interviews and offers here.</p>'
+        '<div class="actions"><a class="btn-primary" href="/">Open Digest</a><a class="btn-sec" href="/all?status=shortlist">View Shortlist</a></div>'
+        '</div>'
+    )
+    listing = '<div class="job-list">' + "".join(_job_row(r, cfg, applied_page=True) for r in rows) + "</div>" if rows else empty
+    topbar = (
+        '<header class="page-topbar">'
+        f'<div class="topbar-left"><h1>Tracked Applications</h1><span class="topbar-sub tnum">{_e(counts)}</span></div>'
+        '<div class="topbar-right"><a class="btn-ghost" href="/all?status=shortlist">View Shortlist</a></div></header>'
+    )
+    return layout("applied", f"{strip}{listing}", token, current="applied", sub=counts, nav=nav, topbar=topbar)
 
 
 def _file_label(url):
@@ -951,28 +1020,70 @@ def _file_label(url):
 
 
 def job(row, cfg=None, token="", files=(), nav=None):
+    now = datetime.now().astimezone()
     notes = json.loads(row["notes"] or "[]")
-    notes_html = "".join(f'<li><span class="meta">{local_time(n["at"])}</span> {_e(n["text"])}</li>' for n in notes)
+    notes_html = "".join(f'<li><span class="meta tnum">{local_time(n["at"])}</span> {_e(n["text"])}</li>' for n in notes)
     files_html = "".join(
         f'<li><a href="{_a(u)}" target="_blank" rel="noopener">{_e(_file_label(u))}</a></li>'
         for u in files
     )
-    body = (
-        '<p><a class="btn" href="/all">Back to All Jobs</a></p>'
-        + card(row, cfg, detail_page=True)
-        + f'<h2>Generated Documents</h2><ul class="file-list">{files_html or "<li class=\"meta\">No documents generated yet. Click Tailor CV above or generate Q&amp;A answers below.</li>"}</ul>'
-        + '<h2>Application Questions &amp; Email Draft</h2>'
-        + f'<form data-api="/api/qa"><input type="hidden" name="id" value="{row["id"]}">'
-        '<label>Paste application form questions (one per line, optionally include hiring email address to draft an email)'
-        '<textarea name="questions" rows="6" required placeholder="Why do you want to work here?\nWhat is your expected annual salary?\nSend to careers@company.com…"></textarea></label>'
-        '<button type="submit" class="primary">Generate Answers</button></form>'
-        + f'<h2>Notes</h2><ul class="notes">{notes_html or "<li class=\"meta\">No notes yet.</li>"}</ul>'
-        + f'<form data-api="/api/note"><input type="hidden" name="id" value="{row["id"]}">'
-        '<label>Add private note<textarea name="text" rows="2" required placeholder="Recruiter screen scheduled, referral name, follow-up date…"></textarea></label>'
-        '<button type="submit">Save Note</button></form>'
-        + f'<h2>Job Description</h2><pre class="desc">{_e(row["description"]) or "(No description text stored)"}</pre>'
+    stamp_short, stamp_full = job_stamp(row, now=now)
+    loc = f' · {_e(row["location"])}' if row["location"] else ""
+    elig = (row["eligibility"] or "").lower()
+    elig_html = f'<span class="chip {_ELIG[elig][1]}">{_ELIG[elig][0]}</span>' if elig in _ELIG else ""
+    lane_html = _e(_LANES.get(row["lane"], row["lane"])) if row["lane"] else ""
+    visa_parts = [x for x in (elig_html, lane_html) if x]
+    if row["sponsor_signal"]:
+        visa_parts.append(f'<span class="meta">Sponsor: {_e(row["sponsor_signal"])}</span>')
+    visa_val = " ".join(visa_parts) or '<span class="meta">Not specified</span>'
+    sal_val = f'<strong class="inline-sal tnum">{_e(row["salary_text"])}</strong>' if row["salary_text"] else '<span class="meta">Not listed</span>'
+    unavail = _unavailable_text(row)
+    unavail_html = f'<p class="chip chip-err">{_e(unavail)}</p>' if unavail else ""
+    reason_html = f'<section class="detail-section"><h3>Match summary</h3><p class="detail-why">{_e(row["reason"])}</p></section>' if row["reason"] else ""
+    ev_html = f'<blockquote class="evidence-quote"><strong>Evidence:</strong> {_e(row["evidence"])}</blockquote>' if row["evidence"] else ""
+
+    actions = [_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "btn-dark")]
+    if row["url"]:
+        actions.append(f'<a class="btn-sec" href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting ↗</a>')
+    actions += _status_buttons(row, db.STATUSES)
+
+    main_col = (
+        '<div class="detail-main">'
+        f'<div class="detail-head"><div><h2>{_e(row["title"])}</h2>'
+        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>{_score_pill(row["score"], full=True)}</div>'
+        f'{_seen_bar(row, now=now)}{unavail_html}'
+        f'<dl class="fact-strip tnum">'
+        f'<div><dt>Timing</dt><dd title="{_a(stamp_full)}">{_e(stamp_short or "Unknown")}</dd></div>'
+        f'<div><dt>Salary</dt><dd>{sal_val}</dd></div>'
+        f'<div><dt>Visa &amp; Setup</dt><dd>{visa_val}</dd></div>'
+        f'<div><dt>Source</dt><dd>{_via_html(row, cfg)} <span class="meta">#{row["id"]} · {_e(row["status"])}</span></dd></div>'
+        f'</dl>'
+        f'<div class="detail-actions">{"".join(actions)}</div>'
+        f'{reason_html}{ev_html}'
+        f'<section class="detail-section"><h3>Job Description</h3><pre class="desc">{_e(row["description"]) or "(No description text stored)"}</pre></section>'
+        '</div>'
     )
-    return layout(f"job {row['id']}", body, token, sub=f"{row['title']} at {row['company']}")
+    side_col = (
+        '<aside class="detail-side">'
+        f'<section class="side-section"><h3>Generated Documents</h3><ul class="file-list">{files_html or "<li class=\"meta\">No documents generated yet. Click Tailor CV or generate Q&amp;A answers below.</li>"}</ul></section>'
+        '<section class="side-section"><h3>Application Questions &amp; Email Draft</h3>'
+        f'<form data-api="/api/qa"><input type="hidden" name="id" value="{row["id"]}">'
+        '<label>Paste application form questions (one per line, optionally include hiring email address to draft an email)'
+        '<textarea name="questions" rows="5" required placeholder="Why do you want to work here?\nWhat is your expected annual salary?\nSend to careers@company.com…"></textarea></label>'
+        '<button type="submit" class="btn-primary">Generate Answers</button></form></section>'
+        f'<section class="side-section"><h3>Notes</h3><ul class="notes">{notes_html or "<li class=\"meta\">No notes yet.</li>"}</ul>'
+        f'<form data-api="/api/note"><input type="hidden" name="id" value="{row["id"]}">'
+        '<label>Add private note<textarea name="text" rows="2" required placeholder="Recruiter screen scheduled, referral name, follow-up date…"></textarea></label>'
+        '<button type="submit" class="btn-sec">Save Note</button></form></section>'
+        '</aside>'
+    )
+    topbar = (
+        '<header class="page-topbar">'
+        f'<div class="topbar-left"><h1>{_e(row["company"])}</h1><span class="topbar-sub">{_e(row["title"])}</span></div>'
+        '<div class="topbar-right"><a class="btn-ghost" href="/">← Digest</a><a class="btn-sec" href="/all">All Jobs</a></div></header>'
+    )
+    return layout(f"job {row['id']}", f'<div class="detail-layout">{main_col}{side_col}</div>', token,
+                  sub=f"{row['title']} at {row['company']}", nav=nav, topbar=topbar)
 
 
 def _masked_llm(cfg):
@@ -980,7 +1091,7 @@ def _masked_llm(cfg):
     return "".join(
         f'<tr><td data-label="Scope">{_e(name)}</td><td data-label="Base URL">{_e(v.get("base_url") or "Not set")}</td>'
         f'<td data-label="Model">{_e(v.get("model") or "Not set")}</td>'
-        f'<td data-label="API Key">{_e(config.mask(v.get("api_key", "")) or "Not set")}</td></tr>'
+        f'<td data-label="API Key" class="tnum">{_e(config.mask(v.get("api_key", "")) or "Not set")}</td></tr>'
         for name, v in rows
     )
 
@@ -1006,10 +1117,10 @@ def settings(cfg, token="", nav=None):
     tg = cfg["telegram"]
     cv_exists = paths.file("cv", "cv.md").exists()
 
-    ai = '<a href="/onboarding/1">Clean up CV with AI</a>' if cv_exists and 3 in done else ""
-    profile_card = (
-        '<section class="settings-card"><div class="row"><h3>Candidate Profile</h3>'
-        f'<div class="actions"><a href="/onboarding/1">Edit Profile</a>{ai}</div></div>'
+    ai = '<a class="btn-ghost" href="/onboarding/1">Clean up CV with AI</a>' if cv_exists and 3 in done else ""
+    profile_sec = (
+        '<section class="settings-section"><div class="section-head"><h3>Candidate Profile</h3>'
+        f'<div class="actions"><a class="btn-sec" href="/onboarding/1">Edit Profile</a>{ai}</div></div>'
         + _kv([
             ("Name", p.get("name") or "Not set"),
             ("Email", p.get("email") or "Not set"),
@@ -1023,9 +1134,9 @@ def settings(cfg, token="", nav=None):
         ])
         + "</section>"
     )
-    prefs_card = (
-        '<section class="settings-card"><div class="row"><h3>Preferences &amp; Schedule</h3>'
-        '<div class="actions"><a href="/onboarding/2">Edit Preferences</a></div></div>'
+    prefs_sec = (
+        '<section class="settings-section"><div class="section-head"><h3>Preferences &amp; Schedule</h3>'
+        '<div class="actions"><a class="btn-sec" href="/onboarding/2">Edit Preferences</a></div></div>'
         + _kv([
             ("Work setups", ", ".join(_LANES.get(x, x) for x in pref.get("lanes", [])) or "None selected"),
             ("Target countries", ", ".join(_country(x) for x in pref.get("countries", [])) or "Any"),
@@ -1037,22 +1148,26 @@ def settings(cfg, token="", nav=None):
         ])
         + "</section>"
     )
-    body = (
-        f'<h2>Setup Wizard Steps</h2><ol class="steps">{steps}</ol>'
-        f'<div class="settings-grid">{profile_card}{prefs_card}</div>'
-        '<div class="toolbar-row"><h2>LLM Connections</h2>'
-        '<div class="actions"><a href="/onboarding/3">Edit Default LLM</a><a href="/onboarding/4">Edit Models per Feature</a></div></div>'
-        '<table class="resp-table"><thead><tr><th>Scope</th><th>Base URL</th><th>Model</th><th>API Key</th></tr></thead>'
-        f'<tbody>{_masked_llm(cfg)}</tbody></table>'
+    topbar = (
+        '<header class="page-topbar">'
+        '<div class="topbar-left"><h1>Settings</h1><span class="topbar-sub">Local profile, preferences, and model configuration</span></div></header>'
     )
-    return layout("settings", body, token, current="settings", sub="Local profile, preferences, and model configuration")
+    body = (
+        f'<section class="section-block"><h2>Setup Wizard Steps</h2><ol class="steps">{steps}</ol></section>'
+        f'<div class="settings-grid">{profile_sec}{prefs_sec}</div>'
+        '<section class="section-block"><div class="section-head"><h2>LLM Connections</h2>'
+        '<div class="actions"><a class="btn-sec" href="/onboarding/3">Edit Default LLM</a><a class="btn-sec" href="/onboarding/4">Edit Models per Feature</a></div></div>'
+        '<table class="resp-table"><thead><tr><th>Scope</th><th>Base URL</th><th>Model</th><th>API Key</th></tr></thead>'
+        f'<tbody>{_masked_llm(cfg)}</tbody></table></section>'
+    )
+    return layout("settings", body, token, current="settings", sub="Local profile, preferences, and model configuration", nav=nav, topbar=topbar)
 
 
 def _run_cells(r):
     if not r:
-        return '<td data-label="Last Run">Never</td><td data-label="Result" class="meta">Not fetched yet</td>'
-    result = f'<span class="chip chip-err">{_e(r["error"])}</span>' if r["error"] else f'{r["count"]} jobs'
-    return f'<td data-label="Last Run">{local_time(r["ran_at"])}</td><td data-label="Result">{result}</td>'
+        return '<td data-label="Last Run" class="meta">Never</td><td data-label="Result" class="meta">Not fetched yet</td>'
+    result = f'<span class="chip chip-err">{_e(r["error"])}</span>' if r["error"] else f'<span class="tnum">{r["count"]} jobs</span>'
+    return f'<td data-label="Last Run" class="tnum">{local_time(r["ran_at"])}</td><td data-label="Result">{result}</td>'
 
 
 def _toggle(api, body, on, label):
@@ -1060,6 +1175,7 @@ def _toggle(api, body, on, label):
         f'<label class="switch"><input type="checkbox" aria-label="{_a(label)}" data-api="{api}" '
         f'data-body="{_a(json.dumps(body))}"{" checked" if on else ""}><span>Enabled</span></label>'
     )
+
 
 def source_keys(cfg, name, mod, embedded=False):
     terms = (f' <a href="{_a(mod.TOS_URL)}" target="_blank" rel="noopener">Terms</a>'
@@ -1075,9 +1191,9 @@ def source_keys(cfg, name, mod, embedded=False):
     )
     link = terms + f' <a href="{_a(mod.KEY_URL)}" target="_blank" rel="noopener">Get an API key</a>'
     if embedded:
-        return f'<div data-source-key-fields>{link}{inputs}<button type="button" data-source-keys="{_a(name)}">Save key</button></div>'
-    return (f'{link}<form data-api="/api/source/keys"><input type="hidden" name="name" value="{_a(name)}">'
-            f'{inputs}<button type="submit">Save</button></form>')
+        return f'<div data-source-key-fields class="source-key-fields">{link}{inputs}<button type="button" class="btn-sm" data-source-keys="{_a(name)}">Save key</button></div>'
+    return (f'{link}<form data-api="/api/source/keys" class="source-key-form"><input type="hidden" name="name" value="{_a(name)}">'
+            f'{inputs}<button type="submit" class="btn-sm">Save</button></form>')
 
 
 def sources(cfg, runs, watches, token="", nav=None):
@@ -1091,7 +1207,7 @@ def sources(cfg, runs, watches, token="", nav=None):
     feeds = "".join(
         f'<tr><td data-label="Label">{_e(f.get("label") or f["url"])}</td><td data-label="URL" class="meta">{_e(f["url"])}</td>'
         f'{_run_cells(runs.get("feed:" + f["url"]))}'
-        f'<td data-label="Actions" class="cell-actions">{_btn("Remove", "/api/feed/remove", {"url": f["url"]}, "danger", "Remove feed " + (f.get("label") or f["url"]) + "?")}</td></tr>'
+        f'<td data-label="Actions" class="cell-actions">{_btn("Remove", "/api/feed/remove", {"url": f["url"]}, "btn-danger", "Remove feed " + (f.get("label") or f["url"]) + "?")}</td></tr>'
         for f in cfg["sources"].get("feeds", [])
     ) or '<tr><td colspan="5" class="meta">No custom RSS or Atom feeds added yet.</td></tr>'
     watched = "".join(
@@ -1099,28 +1215,32 @@ def sources(cfg, runs, watches, token="", nav=None):
         f'<td data-label="ATS">{_e(w["kind"])}</td>{_run_cells(runs.get("watch:" + w["company"]))}'
         f'<td data-label="Actions" class="cell-actions"><div class="actions">'
         f'{_toggle("/api/watch/toggle", {"id": w["id"]}, w["enabled"], "Enable " + w["company"])}'
-        f'{_btn("Remove", "/api/watch/remove", {"id": w["id"]}, "danger", "Stop watching " + w["company"] + "?")}</div></td></tr>'
+        f'{_btn("Remove", "/api/watch/remove", {"id": w["id"]}, "btn-danger", "Stop watching " + w["company"] + "?")}</div></td></tr>'
         for w in watches
     ) or '<tr><td colspan="6" class="meta">No company career pages watched yet.</td></tr>'
+    topbar = (
+        '<header class="page-topbar">'
+        '<div class="topbar-left"><h1>Sources</h1><span class="topbar-sub">Manage job boards, RSS feeds, and company career pages</span></div>'
+        f'<div class="topbar-right">{_btn("Fetch Jobs Now", "/api/fetch", {}, "btn-primary")}</div></header>'
+    )
     body = (
-        '<div class="toolbar-row"><h2>Public Job Boards</h2>'
-        f'<div class="actions">{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}</div></div>'
+        '<section class="section-block"><h2>Public Job Boards</h2>'
         '<table class="resp-table"><thead><tr><th>Source</th><th>Terms</th><th>Last Run</th><th>Result</th><th>Status</th></tr></thead>'
-        f'<tbody>{boards}</tbody></table>'
-        "<h2>Custom RSS &amp; Atom Feeds</h2>"
+        f'<tbody>{boards}</tbody></table></section>'
+        '<section class="section-block"><h2>Custom RSS &amp; Atom Feeds</h2>'
         '<table class="resp-table"><thead><tr><th>Label</th><th>URL</th><th>Last Run</th><th>Result</th><th>Actions</th></tr></thead>'
         f'<tbody>{feeds}</tbody></table>'
-        '<form data-api="/api/feed/add"><div class="form-grid">'
+        '<form data-api="/api/feed/add" class="inline-form"><div class="form-grid">'
         '<label>Feed URL<input type="url" name="url" required placeholder="https://example.com/jobs.rss…" autocomplete="off"></label>'
         '<label>Display label (optional)<input type="text" name="label" placeholder="e.g. Golang Weekly…" autocomplete="off"></label>'
-        '</div><button type="submit">Add RSS Feed</button></form>'
-        "<h2>Watched Company Career Pages</h2>"
+        '</div><button type="submit" class="btn-sec">Add RSS Feed</button></form></section>'
+        '<section class="section-block"><h2>Watched Company Career Pages</h2>'
         '<table class="resp-table"><thead><tr><th>Company</th><th>Careers Page</th><th>ATS</th><th>Last Run</th><th>Result</th><th>Actions</th></tr></thead>'
         f'<tbody>{watched}</tbody></table>'
-        '<form data-api="/api/watch/add"><div class="form-grid">'
+        '<form data-api="/api/watch/add" class="inline-form"><div class="form-grid">'
         '<label>Company name<input type="text" name="company" required placeholder="e.g. Linear…" autocomplete="off"></label>'
         '<label>Careers page URL<input type="url" name="career_url" required placeholder="https://boards.greenhouse.io/…" autocomplete="off">'
         '<small class="meta">Greenhouse, Lever, Ashby, Workable, Recruitee, and Personio boards are detected automatically.</small></label>'
-        '</div><button type="submit">Watch Company</button></form>'
+        '</div><button type="submit" class="btn-sec">Watch Company</button></form></section>'
     )
-    return layout("sources", body, token, current="sources", sub="Manage job boards, RSS feeds, and company career pages")
+    return layout("sources", body, token, current="sources", sub="Manage job boards, RSS feeds, and company career pages", nav=nav, topbar=topbar)

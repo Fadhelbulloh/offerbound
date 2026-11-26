@@ -521,3 +521,21 @@ def test_digest_split_inbox_groups_unseen_seen_and_fallback_selection(srv, conn)
     now = datetime(2026, 11, 26, 10, 0, tzinfo=timezone.utc).astimezone()
     assert pages.format_stamp(now.isoformat(), now=now).startswith("Today · ")
     assert pages.format_stamp("not-a-date", now=now) == ""
+
+
+def test_redesigned_pages_have_no_double_sidebar_or_nested_cards(srv, conn, ranked_job):
+    all_html = get(srv, "/all").body
+    assert 'class="filter-bar"' in all_html
+    assert 'class="filter-rail"' not in all_html
+    assert 'href="/all?seen=unseen"' in all_html
+
+    job_html = get(srv, f"/job/{ranked_job}").body
+    assert 'class="detail-layout"' in job_html
+    assert "data-toggle-seen" in job_html
+
+    onb_html = get(srv, "/onboarding/4").body
+    assert 'class="step-progress"' in onb_html
+    assert 'class="feature-card"' in onb_html
+
+    fin_html = get(srv, "/onboarding/8").body
+    assert '<div class="card">' not in fin_html
