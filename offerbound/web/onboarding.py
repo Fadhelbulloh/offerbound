@@ -74,7 +74,16 @@ def you_save(cfg, form):
     f = form.get("cv_file")
     if isinstance(f, tuple) and f[0] and f[1]:
         name, data = f
-        form["cv_text"] = _pdf_text(data) if name.lower().endswith(".pdf") else data.decode("utf-8", "replace")
+        ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
+        if ext not in ("pdf", "md", "txt"):
+            return ["Upload a .pdf, .md or .txt file."]
+        if ext == "pdf":
+            try:
+                form["cv_text"] = _pdf_text(data)
+            except Exception as exc:
+                return [f"Could not read PDF: {type(exc).__name__}"]
+        else:
+            form["cv_text"] = data.decode("utf-8", "replace")
         return ["Extracted text from the upload. Check it below, fix anything odd, then save."]
     text = (form.get("cv_text") or "").strip()
     if not text:
@@ -216,6 +225,8 @@ def telegram_save(cfg, form):
     t = cfg["telegram"]
     token, chat = form.get("bot_token", "").strip() or t["bot_token"], form.get("chat_id", "").strip()
     if form.get("action") == "test":
+        if telegram is None:
+            return ["Telegram module not available."]
         ok, msg = telegram.send_test(token, chat)
         return [("Test sent: " if ok else "Test failed: ") + msg]
     enabled = "enabled" in form

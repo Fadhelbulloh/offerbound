@@ -55,10 +55,13 @@ def load() -> dict:
     if not p.exists():
         return copy.deepcopy(DEFAULTS)
     try:
-        return _merge(copy.deepcopy(DEFAULTS), json.loads(p.read_text()))
+        data = json.loads(p.read_text())
     except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
         p.replace(p.with_name("config.json.bad"))
         return copy.deepcopy(DEFAULTS)
+    return _merge(copy.deepcopy(DEFAULTS), data)
 
 
 def save(cfg: dict) -> None:

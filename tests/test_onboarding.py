@@ -200,3 +200,24 @@ def test_settings_links_steps(srv, cfg):
     config.save(cfg)
     body = get(srv, "/settings").body
     assert "/onboarding/3" in body and "sk-secret" not in body and "abcd" in body
+
+
+def test_corrupt_pdf_upload_shows_error(srv):
+    r = post_multipart(srv, "/onboarding/1", {}, {"cv_file": ("cv.pdf", b"%PDF-1.4 garbage")})
+    assert r.status == 200 and "Could not read PDF" in r.body and _done() == []
+
+
+def test_unsupported_upload_extension(srv):
+    r = post_multipart(srv, "/onboarding/1", {}, {"cv_file": ("cv.docx", b"PK")})
+    assert r.status == 200 and "Upload a .pdf, .md or .txt file" in r.body
+
+
+def test_step6_test_without_telegram_module(srv, monkeypatch):
+    monkeypatch.setattr(onboarding, "telegram", None)
+    r = post_form(srv, "/onboarding/6", {"action": "test", "bot_token": "t", "chat_id": "42"})
+    assert r.status == 200 and _done() == []
+
+
+def test_negative_content_length_400(srv):
+    r = _post_raw(srv, "/onboarding/2", b"", "application/x-www-form-urlencoded", {"Content-Length": "-1"})
+    assert r.status == 400

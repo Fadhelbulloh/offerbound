@@ -161,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
         ctype = self.headers.get("Content-Type", "")
         is_json = ctype.startswith("application/json")
         length = _int(self.headers.get("Content-Length") or 0)
+        if length < 0:
+            raise HttpError(400, "invalid content-length")
         if length > (1_000_000 if is_json else 5_000_000):
             raise HttpError(413, "body too large")
         raw = self.rfile.read(length)
