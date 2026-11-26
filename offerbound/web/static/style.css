@@ -10,11 +10,14 @@
   --active-row: #fff6f3;
   --ink: #121316;
   --ink-2: #4b4e57;
-  --muted: #6c707a;
+  --muted: #595d68;
   --line: #12131614;
   --line-strong: #12131629;
   --accent: #e04f26;
   --accent-hover: #c9431d;
+  --accent-btn: #c83e17;
+  --accent-btn-hover: #ad3412;
+  --accent-btn-ink: #ffffff;
   --accent-soft: #e04f261c;
   --accent-ink: #b83714;
   --ok: #0e8355;
@@ -49,11 +52,14 @@
   --active-row: #1f1715;
   --ink: #f2f3f5;
   --ink-2: #b8bcc6;
-  --muted: #848996;
+  --muted: #969ba8;
   --line: #ffffff14;
   --line-strong: #ffffff29;
   --accent: #f0653c;
   --accent-hover: #f57853;
+  --accent-btn: #f0653c;
+  --accent-btn-hover: #f57853;
+  --accent-btn-ink: #0c0d10;
   --accent-soft: #f0653c29;
   --accent-ink: #ff8e6b;
   --ok: #34c48b;
@@ -74,6 +80,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { overflow-x: clip; background: var(--page); }
 body {
   margin: 0;
@@ -118,7 +125,7 @@ a, button, input, select, textarea, summary { touch-action: manipulation; }
 
 .skip-link {
   position: absolute; left: -9999px; top: 0; z-index: 200;
-  background: var(--accent); color: #fff; padding: .6rem 1rem;
+  background: var(--accent-btn); color: var(--accent-btn-ink); padding: .6rem 1rem;
   min-height: 44px; display: inline-flex; align-items: center; font-weight: 600;
 }
 .skip-link:focus { left: 0; }
@@ -267,10 +274,10 @@ button:hover, .btn-sec:hover, .btn:hover { background: var(--hover); text-decora
 button:disabled { opacity: .55; cursor: default; }
 
 .btn-primary, button.primary {
-  background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600;
+  background: var(--accent-btn); border-color: var(--accent-btn); color: var(--accent-btn-ink); font-weight: 600;
 }
 .btn-primary:hover, button.primary:hover {
-  background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff;
+  background: var(--accent-btn-hover); border-color: var(--accent-btn-hover); color: var(--accent-btn-ink);
 }
 .btn-dark {
   background: var(--btn-dark); border-color: var(--btn-dark); color: var(--btn-dark-ink); font-weight: 600;
@@ -415,14 +422,15 @@ button.stage-btn-rejected:hover { border-color: var(--err); color: var(--err); }
   background: var(--active-row);
   border-left-color: var(--accent);
 }
-.inbox-item.is-seen { opacity: .68; }
-.inbox-item.is-seen.is-selected { opacity: 1; }
+.inbox-item.is-seen { background: var(--subtle); }
+.inbox-item.is-seen:hover { background: var(--hover); }
+.inbox-item.is-seen.is-selected { background: var(--active-row); }
 .inbox-item-body { display: flex; flex-direction: column; gap: .2rem; min-width: 0; flex: 1; }
 .inbox-item-title {
   display: flex; align-items: flex-start; gap: .45rem;
   font-size: .9rem; font-weight: 600; color: var(--ink); line-height: 1.3;
 }
-.inbox-item.is-seen .inbox-item-title { font-weight: 500; }
+.inbox-item.is-seen .inbox-item-title { font-weight: 500; color: var(--ink-2); }
 .inbox-item-co { font-size: .8rem; color: var(--ink-2); padding-left: .9rem; }
 .inbox-item-time { font-size: .74rem; color: var(--muted); padding-left: .9rem; }
 
@@ -538,7 +546,8 @@ button.stage-btn-rejected:hover { border-color: var(--err); color: var(--err); }
 .job-row.stage-applied { border-left-color: var(--lane); }
 .job-row.stage-screening { border-left-color: var(--warn); }
 .job-row.stage-offer { border-left-color: var(--ok); }
-.job-row.stage-rejected { border-left-color: var(--err); opacity: .72; }
+.job-row.stage-rejected { border-left-color: var(--err); background: var(--subtle); }
+.job-row.stage-rejected .job-row-title { color: var(--ink-2); }
 .job-row-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem;
 }
@@ -856,10 +865,15 @@ fieldset.rows { gap: .45rem; }
   .sidebar {
     position: fixed; left: 0; top: 0; bottom: 0; width: 252px; z-index: 50;
     transform: translateX(-100%);
-    transition: transform .16s ease;
+    visibility: hidden;
+    transition: transform .16s ease, visibility 0s linear .16s;
     box-shadow: var(--shadow-float);
   }
-  .sidebar.is-open { transform: translateX(0); }
+  .sidebar.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform .16s ease, visibility 0s;
+  }
   .page-topbar { position: static; padding: .85rem 1rem; }
   .add-job summary { padding: .6rem 1rem; }
   .add-job-form, .filter-bar, .job-row, .inbox-stage, .detail-main, .detail-side, .section-block, .settings-section, .wizard-shell {

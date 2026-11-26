@@ -103,9 +103,19 @@ syncThemeUI();
 function setDrawer(open){
   var sb=document.getElementById('app-sidebar');
   var bd=document.querySelector('[data-drawer-close]');
+  var ws=document.querySelector('.workspace-col');
+  var wasOpen=!!(sb&&sb.classList&&sb.classList.contains('is-open'));
   if(sb)sb.classList.toggle('is-open',open);
   if(bd)bd.hidden=!open;
+  if(ws&&'inert' in ws)ws.inert=!!open;
   qsa('[data-drawer-toggle]').forEach(function(b){if(b.setAttribute)b.setAttribute('aria-expanded',open?'true':'false');});
+  if(open&&sb&&sb.querySelector){
+    var first=sb.querySelector('a,button');
+    if(first&&first.focus)first.focus();
+  }else if(!open&&wasOpen){
+    var trig=document.querySelector('[data-drawer-toggle]');
+    if(trig&&trig.focus)trig.focus();
+  }
 }
 function updateUnseenCounts(n){
   if(typeof n!=='number')return;
@@ -126,6 +136,10 @@ function applySeenUI(id,seen,unseenDigest){
   if(row){
     row.dataset.seen=seen?'1':'0';
     if(row.classList)row.classList.toggle('is-seen',seen);
+    var targetGrp=document.querySelector('[data-group="'+(seen?'seen':'unseen')+'"]');
+    if(targetGrp&&row.parentNode!==targetGrp&&targetGrp.appendChild){
+      targetGrp.appendChild(row);
+    }
   }
   var panel=document.querySelector('[data-job-panel="'+sid+'"]');
   var root=panel||document;
@@ -145,17 +159,26 @@ function applySeenUI(id,seen,unseenDigest){
     rows.forEach(function(r){if(r.dataset&&r.dataset.seen==='1')s++;else u++;});
     qsa('[data-group-count="unseen"]').forEach(function(el){el.textContent=String(u);});
     qsa('[data-group-count="seen"]').forEach(function(el){el.textContent=String(s);});
+    var ug=document.querySelector('[data-group="unseen"]');
+    var sg=document.querySelector('[data-group="seen"]');
+    if(ug)ug.hidden=u===0;
+    if(sg)sg.hidden=s===0;
   }
   if(typeof unseenDigest==='number')updateUnseenCounts(unseenDigest);
 }
 function sendSeen(id,seen,btn){
   if(btn)btn.disabled=true;
   return fetch('/api/seen',{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify({id:Number(id),seen:!!seen})})
-  .then(function(r){return r.json()}).then(function(j){
+  .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
+  .then(function(res){
     if(btn)btn.disabled=false;
-    if(j&&j.ok){applySeenUI(id,!!j.seen,j.unseen_digest);}
-    return j;
-  }).catch(function(){if(btn)btn.disabled=false;});
+    if(res.ok&&res.j&&res.j.ok){applySeenUI(id,!!res.j.seen,res.j.unseen_digest);}
+    else{announce('Could not update seen status: '+String((res.j&&res.j.error)||'server error'),'is-err');}
+    return res.j;
+  }).catch(function(){
+    if(btn)btn.disabled=false;
+    announce('Could not update seen status. Check that offerbound is running.','is-err');
+  });
 }
 function selectJob(row){
   var id=row.dataset.selectJob;
@@ -167,7 +190,8 @@ function selectJob(row){
     if(match)activePanel=p;
   });
   if(activePanel&&typeof window!=='undefined'&&window.innerWidth<1024&&activePanel.scrollIntoView){
-    activePanel.scrollIntoView({behavior:'smooth',block:'start'});
+    var reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    activePanel.scrollIntoView({behavior:reduced?'auto':'smooth',block:'start'});
   }
   if(row.dataset.seen==='0'){sendSeen(id,true,null);}
 }
@@ -231,14 +255,20 @@ document.addEventListener('click',function(e){
     allSeen.disabled=true;
     var ids=JSON.parse(allSeen.dataset.ids||'[]');
     fetch('/api/seen/all',{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify({ids:ids})})
-    .then(function(r){return r.json()}).then(function(j){
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
+    .then(function(res){
       allSeen.disabled=false;
-      if(j&&j.ok){
+      if(res.ok&&res.j&&res.j.ok){
         qsa('[data-select-job]').forEach(function(r){applySeenUI(r.dataset.selectJob,true,null);});
-        updateUnseenCounts(j.unseen_digest);
+        updateUnseenCounts(res.j.unseen_digest);
         announce('All digest roles marked as seen.','is-ok');
+      }else{
+        announce('Could not mark all seen: '+String((res.j&&res.j.error)||'server error'),'is-err');
       }
-    }).catch(function(){allSeen.disabled=false;});
+    }).catch(function(){
+      allSeen.disabled=false;
+      announce('Could not mark all seen. Check that offerbound is running.','is-err');
+    });
     return;
   }
   var saveKeys=e.target.closest('button[data-source-keys]');
@@ -824,18 +854,16 @@ def digest(rows, window_label, cfg=None, token="", title="digest", notice="", sh
 
     if ordered:
         unseen_sec = (
-            f'<div class="inbox-group" data-group="unseen">'
+            f'<div class="inbox-group" data-group="unseen"{" hidden" if not unseen_rows else ""}>'
             f'<div class="inbox-group-head"><span>UNSEEN TODAY · <span class="tnum" data-group-count="unseen">{len(unseen_rows)}</span></span>'
             f'<span class="tnum">{_e(today_dm)}</span></div>'
             f'{"".join(_inbox_row(r, cfg, selected_id, now) for r in unseen_rows)}</div>'
-            if unseen_rows else ""
         )
         seen_sec = (
-            f'<div class="inbox-group" data-group="seen">'
+            f'<div class="inbox-group" data-group="seen"{" hidden" if not seen_rows else ""}>'
             f'<div class="inbox-group-head"><span>SEEN EARLIER (24H) · <span class="tnum" data-group-count="seen">{len(seen_rows)}</span></span>'
             f'<span class="tnum">Last 24h</span></div>'
             f'{"".join(_inbox_row(r, cfg, selected_id, now) for r in seen_rows)}</div>'
-            if seen_rows else ""
         )
         details = "".join(_inbox_detail(r, cfg, selected_id, now) for r in ordered)
         content = f'<div class="inbox-split"><div class="inbox-list">{unseen_sec}{seen_sec}</div><div class="inbox-stage">{details}</div></div>'

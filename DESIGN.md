@@ -19,8 +19,9 @@
 | `--subtle` | `#f8f9fb` | `#181b21` | Section headers, inputs, neutral chips |
 | `--ink` | `#121316` | `#f2f3f5` | Primary typography |
 | `--ink-2` | `#4b4e57` | `#b8bcc6` | Secondary copy |
-| `--muted` | `#6c707a` | `#848996` | Metadata and timestamps |
-| `--accent` | `#e04f26` | `#f0653c` | Primary CTA, unseen dot, active stripe |
+| `--muted` | `#595d68` | `#969ba8` | Metadata and timestamps (`>= 6:1`) |
+| `--accent` | `#e04f26` | `#f0653c` | Unseen dot, active stripe, focus ring |
+| `--accent-btn` | `#c83e17` (`#fff` ink) | `#f0653c` (`#0c0d10` ink) | Primary CTA fill (`>= 5:1` WCAG AA) |
 | `--accent-soft` | `#e04f261c` | `#f0653c29` | High-score (`85+`) pill & unseen badge fill |
 | `--ok` | `#0e8355` | `#34c48b` | Confirmed eligibility, salary, offer |
 | `--warn` | `#a66b00` | `#f0b030` | Likely eligibility, screening |
