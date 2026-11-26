@@ -216,14 +216,14 @@ class Handler(BaseHTTPRequestHandler):
         conn = self.server.conn
         if path.startswith("/onboarding/"):
             n = _step(path[12:])
+            was_complete = config.first_incomplete_step(cfg) is None
             errors = onboarding.STEPS[n - 1][3](cfg, body)
             if errors:
                 return self._send(200, onboarding.page(cfg, n, TOKEN, body, errors))
             if n not in cfg["onboarding"]["done_steps"]:
                 cfg["onboarding"]["done_steps"].append(n)
             config.save(cfg)
-            nxt = "/?first=1" if n == len(onboarding.STEPS) else f"/onboarding/{n + 1}"
-            return self._send(302, "", extra={"Location": nxt})
+            return self._send(302, "", extra={"Location": onboarding.next_url(cfg, n, was_complete)})
         if path == "/api/status":
             jid = _int(body.get("id"))
             try:

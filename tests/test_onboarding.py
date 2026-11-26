@@ -311,6 +311,64 @@ def test_step8_runs_first_fetch(srv, httpd, cfg, monkeypatch):
     assert "First fetch running" in get(srv, "/?first=1").body
 
 
+_WALK = {
+    1: {"cv_text": "# Ada", "name": "Ada"},
+    2: {"roles": "", "keywords": "", "min_score": "70", "daily_fetch": "07:00"},
+    3: {"base_url": "http://x/v1", "api_key": "k", "model": "m"},
+    4: {}, 5: {}, 6: {"action": "skip"}, 7: {}, 8: {},
+}
+
+
+def _walk(srv, start, limit=12):
+    trail, loc = [], start
+    for _ in range(limit):
+        if not loc.startswith("/onboarding/"):
+            return trail, loc
+        n = int(loc.rsplit("/", 1)[1])
+        r = post_form(srv, loc, _WALK[n])
+        trail.append(n)
+        assert r.status == 302, (n, r.body[:400])
+        loc = r.headers["Location"]
+    raise AssertionError(f"wizard loops: {trail}")
+
+
+def test_wizard_skips_done_steps_after_jump_ahead(srv, cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm, "ping", lambda c: (True, "ok"))
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: calls.append(1) or pipeline.FetchResult())
+    cfg["onboarding"]["done_steps"] = []
+    config.save(cfg)
+    for n in (1, 2, 3):
+        assert post_form(srv, f"/onboarding/{n}", _WALK[n]).headers["Location"] == f"/onboarding/{n + 1}"
+    assert _done() == [1, 2, 3]
+    # user clicks "6. Telegram" in the step nav and skips it
+    r = post_form(srv, "/onboarding/6", _WALK[6])
+    assert r.headers["Location"] == "/onboarding/7"
+    trail, end = _walk(srv, "/onboarding/7")
+    assert trail == [7, 4, 5, 8] and end == "/?first=1"
+    assert get(srv, "/").status == 200 and sorted(_done()) == list(range(1, 9))
+    time.sleep(0.1)
+    assert calls == [1]
+
+
+def test_finish_requires_other_steps(srv, cfg, monkeypatch):
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: 1 / 0)
+    cfg["onboarding"]["done_steps"] = [1, 2, 3]
+    config.save(cfg)
+    r = post_form(srv, "/onboarding/8", {})
+    assert r.status == 200 and "remaining steps" in r.body and 8 not in _done()
+
+
+def test_edit_from_settings_returns_to_settings(srv, cfg):
+    cfg["onboarding"]["done_steps"] = list(range(1, 9))
+    config.save(cfg)
+    assert "Save and return to Settings" in get(srv, "/onboarding/2").body
+    r = post_form(srv, "/onboarding/2", _WALK[2])
+    assert r.status == 302 and r.headers["Location"] == "/settings"
+    r = post_form(srv, "/onboarding/6", {"action": "skip"})
+    assert r.headers["Location"] == "/settings"
+
+
 def test_settings_links_steps(srv, cfg):
     cfg["onboarding"]["done_steps"] = list(range(1, 9))
     config.save(cfg)

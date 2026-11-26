@@ -480,6 +480,9 @@ def finish_render(cfg, form):
 
 
 def finish_save(cfg, form):
+    missing = [str(s) for s in range(1, len(STEPS)) if s not in cfg["onboarding"]["done_steps"]]
+    if missing:
+        return [f"Complete the remaining steps first: {', '.join(missing)}."]
     srv = CTX["server"]
     db.set_meta(srv.conn, "last_daily", datetime.now().isoformat())
     res = srv.enqueue(lambda: pipeline.run_daily(srv.conn, cfg))
@@ -497,6 +500,18 @@ STEPS = [
     ("pdf", "PDF check", pdf_render, lambda cfg, form: []),
     ("finish", "Finish", finish_render, finish_save),
 ]
+
+
+def next_url(cfg, n, was_complete):
+    """Where "Save and continue" goes: Settings when editing a finished setup, else the first unfinished step."""
+    done = set(cfg["onboarding"]["done_steps"])
+    last = len(STEPS)
+    todo = [s for s in range(n + 1, last) if s not in done] + [s for s in range(1, n) if s not in done]
+    if todo:
+        return f"/onboarding/{todo[0]}"
+    if last not in done:
+        return f"/onboarding/{last}"
+    return "/?first=1" if n == last else "/settings" if was_complete else "/"
 
 
 def page(cfg, n, token, form=None, errors=()):
@@ -517,7 +532,7 @@ def page(cfg, n, token, form=None, errors=()):
     )
     back = "" if incomplete else '<p><a class="btn" href="/settings">Back to Settings</a></p>'
     enc = ' enctype="multipart/form-data"' if slug == "you" else ""
-    label = "Finish and fetch jobs" if slug == "finish" else "Save and continue"
+    label = "Finish and fetch jobs" if slug == "finish" else "Save and continue" if incomplete else "Save and return to Settings"
     body = (
         f'{back}<nav aria-label="Setup steps"><ol class="steps">{nav}</ol></nav><h2>Step {n} of {len(STEPS)}: {_e(title)}</h2>{msgs}'
         f'<form method="post" action="/onboarding/{n}"{enc}><input type="hidden" name="ob_token" value="{_a(token)}">'
