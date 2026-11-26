@@ -75,7 +75,13 @@ table { border-collapse: collapse; width: 100%; font-size: .86rem; }
 th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--text-muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .05em; }
 form { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; margin: .5rem 0 1rem; }
-textarea, input[type=text], input[type=url] { width: 100%; background: var(--surface-inset); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font: inherit; font-size: .88rem; padding: .5rem .7rem; }
+form label { display: flex; flex-direction: column; gap: .25rem; width: 100%; font-size: .88rem; color: var(--text-secondary); }
+form label.check { flex-direction: row; align-items: center; gap: .5rem; }
+form fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .6rem .8rem; width: 100%; display: flex; flex-direction: column; gap: .4rem; }
+.steps { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 0; list-style: none; font-size: .84rem; }
+.notice { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); border-radius: var(--radius-sm); padding: .5rem .8rem; }
+.error { background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text); border-radius: var(--radius-sm); padding: .5rem .8rem; }
+textarea, input[type=text], input[type=url], input[type=email], input[type=password], input[type=number], input[type=file] { width: 100%; background: var(--surface-inset); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font: inherit; font-size: .88rem; padding: .5rem .7rem; }
 ul.notes { padding-left: 1.2rem; }
 ul.notes .meta { margin-right: .4rem; }
 @media (max-width: 860px) {

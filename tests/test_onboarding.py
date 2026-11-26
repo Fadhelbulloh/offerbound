@@ -1,0 +1,223 @@
+import copy
+import http.client
+import json
+import time
+from urllib.parse import urlencode
+
+import pytest
+from test_web import Resp, get, httpd, srv  # noqa: F401
+
+from offerbound import config, db, llm, paths, pipeline, watch
+from offerbound.web import onboarding
+
+
+@pytest.fixture
+def cfg():
+    c = copy.deepcopy(config.DEFAULTS)
+    c["llm"]["default"] = {"base_url": "http://llm.test/v1", "api_key": "sk-secret-abcd", "model": "m"}
+    config.save(c)
+    return c
+
+
+@pytest.fixture
+def stub_ping_fail(monkeypatch):
+    monkeypatch.setattr(llm, "ping", lambda c: (False, "boom"))
+
+
+def _post_raw(srv, path, body, ctype, headers=None):
+    _, port, _ = srv
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("POST", path, body=body, headers={"Host": f"127.0.0.1:{port}", "Content-Type": ctype, **(headers or {})})
+    return Resp(c.getresponse())
+
+
+def post_form(srv, path, fields, token=True):
+    data = {**fields, "ob_token": srv[2]} if token else fields
+    return _post_raw(srv, path, urlencode(data).encode(), "application/x-www-form-urlencoded")
+
+
+def post_multipart(srv, path, fields, files):
+    b = "xxBOUNDARYxx"
+    out = b""
+    for k, v in {**fields, "ob_token": srv[2]}.items():
+        out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    for k, (fn, data) in files.items():
+        out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\n'.encode()
+        out += b"Content-Type: application/octet-stream\r\n\r\n" + data + b"\r\n"
+    out += f"--{b}--\r\n".encode()
+    return _post_raw(srv, path, out, f"multipart/form-data; boundary={b}")
+
+
+def _done():
+    return config.load()["onboarding"]["done_steps"]
+
+
+def test_redirects_to_first_incomplete(srv):
+    assert get(srv, "/").headers["Location"] == "/onboarding/1"
+
+
+def test_step_pages_render(srv):
+    for n in range(1, 9):
+        r = get(srv, f"/onboarding/{n}")
+        assert r.status == 200 and f"/onboarding/{n}" in r.body
+    assert get(srv, "/onboarding/9").status == 404
+
+
+def test_form_post_without_token_403(srv):
+    assert post_form(srv, "/onboarding/2", {}, token=False).status == 403
+
+
+def test_step3_ping_failure_shows_error_not_saved(srv, stub_ping_fail):
+    r = post_form(srv, "/onboarding/3", {"base_url": "http://x/v1", "api_key": "k", "model": "m"})
+    assert r.status == 200 and "Connection failed" in r.body and "boom" in r.body
+    assert 3 not in _done()
+    assert config.load()["llm"]["default"]["base_url"] == "http://llm.test/v1"
+
+
+def test_step3_ping_ok_keeps_key_when_blank(srv, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "ping", lambda c: seen.append(c) or (True, "ok"))
+    r = post_form(srv, "/onboarding/3", {"base_url": "http://y/v1", "api_key": "", "model": "m2"})
+    assert r.status == 302 and r.headers["Location"] == "/onboarding/4"
+    d = config.load()["llm"]["default"]
+    assert d == {"base_url": "http://y/v1", "api_key": "sk-secret-abcd", "model": "m2"}
+    assert seen == [d] and _done() == [3]
+
+
+def test_step4_pings_distinct_configs(srv, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "ping", lambda c: seen.append(c) or (True, "ok"))
+    r = post_form(srv, "/onboarding/4", {"rank_model": "small", "qa_model": "small"})
+    assert r.status == 302
+    assert len(seen) == 2
+    assert config.load()["llm"]["features"]["rank"] == {"model": "small"}
+    assert config.load()["llm"]["features"]["tailor"] == {}
+
+
+def test_hand_broken_config_recovers(srv):
+    paths.file("config.json").write_text("{bad")
+    assert get(srv, "/").status == 302
+
+
+def test_salary_floor_saved_locally_only(srv):
+    r = post_form(srv, "/onboarding/1", {"cv_text": "# Ada\nGo dev", "name": "Ada", "salary_floor": "5000",
+                                         "work_authorization": "ID, EU", "needs_sponsorship": "on", "links": "a\nb"})
+    assert r.status == 302 and r.headers["Location"] == "/onboarding/2"
+    p = config.load()["profile"]
+    assert p["salary_floor"] == 5000 and p["name"] == "Ada" and p["needs_sponsorship"] is True
+    assert p["work_authorization"] == ["id", "eu"] and p["links"] == ["a", "b"]
+    assert paths.file("cv", "cv.md").read_text().startswith("# Ada")
+    assert _done() == [1]
+
+
+def test_step1_requires_cv(srv):
+    r = post_form(srv, "/onboarding/1", {"cv_text": "", "name": "Ada"})
+    assert r.status == 200 and "CV" in r.body and _done() == []
+
+
+def test_pdf_upload_shows_text_not_saved(srv, monkeypatch):
+    monkeypatch.setattr(onboarding, "_pdf_text", lambda data: "CV text from pdf")
+    r = post_multipart(srv, "/onboarding/1", {"name": "Ada"}, {"cv_file": ("cv.pdf", b"%PDF-1.4")})
+    assert r.status == 200 and "CV text from pdf" in r.body and 'value="Ada"' in r.body
+    assert not paths.file("cv", "cv.md").exists() and _done() == []
+
+
+def test_md_upload_multipart(srv):
+    r = post_multipart(srv, "/onboarding/1", {}, {"cv_file": ("cv.md", "# Héllo".encode())})
+    assert r.status == 200 and "# Héllo" in r.body
+
+
+def test_step2_preferences(srv):
+    r = post_form(srv, "/onboarding/2", {"countries": "DE, NL", "lane_remote": "on", "roles": "backend",
+                                         "keywords": "go", "min_score": "70"})
+    assert r.status == 302
+    p = config.load()["preferences"]
+    assert p == {"countries": ["DE", "NL"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70}
+
+
+def test_step5_sources_and_watch(srv, httpd, monkeypatch):
+    monkeypatch.setattr(watch, "resolve", lambda url: ("lever", "acme"))
+    r = post_form(srv, "/onboarding/5", {"src_remotive": "on", "watch_company": "Acme",
+                                         "watch_url": "https://acme.example/careers"})
+    assert r.status == 302
+    en = config.load()["sources"]["enabled"]
+    assert en["remotive"] is True and en["remoteok"] is False
+    rows = db.watches(httpd.conn)
+    assert len(rows) == 1 and rows[0]["kind"] == "lever" and rows[0]["board_id"] == "acme"
+
+
+def test_step5_unsupported_watch(srv, monkeypatch):
+    def boom(url):
+        raise watch.Unsupported("No supported ATS found")
+
+    monkeypatch.setattr(watch, "resolve", boom)
+    r = post_form(srv, "/onboarding/5", {"watch_company": "Acme", "watch_url": "https://acme.example/careers"})
+    assert r.status == 200 and "No supported ATS" in r.body and 5 not in _done()
+
+
+def test_step6_skip(srv):
+    r = post_form(srv, "/onboarding/6", {"action": "skip", "bot_token": "t", "chat_id": "c"})
+    assert r.status == 302 and _done() == [6]
+    assert config.load()["telegram"]["bot_token"] == ""
+
+
+def test_step6_send_test(srv, monkeypatch):
+    class T:
+        @staticmethod
+        def send_test(token, chat_id):
+            return True, f"sent to {chat_id}"
+
+    monkeypatch.setattr(onboarding, "telegram", T)
+    r = post_form(srv, "/onboarding/6", {"action": "test", "bot_token": "t", "chat_id": "42"})
+    assert r.status == 200 and "sent to 42" in r.body and _done() == []
+    r = post_form(srv, "/onboarding/6", {"bot_token": "t", "chat_id": "42", "enabled": "on"})
+    assert r.status == 302 and config.load()["telegram"] == {"enabled": True, "bot_token": "t", "chat_id": "42"}
+
+
+def test_step7_pdf_status(srv):
+    assert get(srv, "/onboarding/7").status == 200
+    assert post_form(srv, "/onboarding/7", {}).status == 302 and _done() == [7]
+
+
+def test_step8_runs_first_fetch(srv, cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: calls.append(1) or pipeline.FetchResult())
+    cfg["onboarding"]["done_steps"] = list(range(1, 8))
+    config.save(cfg)
+    r = post_form(srv, "/onboarding/8", {})
+    assert r.status == 302 and r.headers["Location"] == "/?first=1"
+    assert _done() == list(range(1, 9))
+    for _ in range(50):
+        if calls:
+            break
+        time.sleep(0.02)
+    assert calls == [1]
+    assert "First fetch running" in get(srv, "/?first=1").body
+
+
+def test_settings_links_steps(srv, cfg):
+    cfg["onboarding"]["done_steps"] = list(range(1, 9))
+    config.save(cfg)
+    body = get(srv, "/settings").body
+    assert "/onboarding/3" in body and "sk-secret" not in body and "abcd" in body
+
+
+def test_corrupt_pdf_upload_shows_error(srv):
+    r = post_multipart(srv, "/onboarding/1", {}, {"cv_file": ("cv.pdf", b"%PDF-1.4 garbage")})
+    assert r.status == 200 and "Could not read PDF" in r.body and _done() == []
+
+
+def test_unsupported_upload_extension(srv):
+    r = post_multipart(srv, "/onboarding/1", {}, {"cv_file": ("cv.docx", b"PK")})
+    assert r.status == 200 and "Upload a .pdf, .md or .txt file" in r.body
+
+
+def test_step6_test_without_telegram_module(srv, monkeypatch):
+    monkeypatch.setattr(onboarding, "telegram", None)
+    r = post_form(srv, "/onboarding/6", {"action": "test", "bot_token": "t", "chat_id": "42"})
+    assert r.status == 200 and _done() == []
+
+
+def test_negative_content_length_400(srv):
+    r = _post_raw(srv, "/onboarding/2", b"", "application/x-www-form-urlencoded", {"Content-Length": "-1"})
+    assert r.status == 400

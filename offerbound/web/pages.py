@@ -133,9 +133,10 @@ def card(row, cfg=None, applied_page=False):
     )
 
 
-def digest(rows, window_label, cfg=None, token="", title="digest"):
+def digest(rows, window_label, cfg=None, token="", title="digest", notice=""):
     cards = "".join(card(r, cfg) for r in rows) or '<div class="empty-state"><p>Nothing to show.</p></div>'
-    return layout(title, f"<h2>{_e(window_label)}</h2>{cards}", token, current=title,
+    note = f'<p class="notice">{_e(notice)}</p>' if notice else ""
+    return layout(title, f"{note}<h2>{_e(window_label)}</h2>{cards}", token, current=title,
                   sub=f"{len(rows)} jobs, {window_label}")
 
 
@@ -173,7 +174,13 @@ def _masked_llm(cfg):
 
 
 def settings(cfg, token=""):
+    from . import onboarding
+
+    done = set(cfg["onboarding"]["done_steps"])
+    steps = "".join(f'<li><a href="/onboarding/{i}">{_e(t)}</a>{" ✓" if i in done else ""}</li>'
+                    for i, (_, t, _, _) in enumerate(onboarding.STEPS, 1))
     body = (
+        f'<h2>Setup steps</h2><ol class="steps">{steps}</ol>'
         "<h2>LLM</h2><table><tr><th>scope</th><th>base_url</th><th>model</th><th>api_key</th></tr>"
         f"{_masked_llm(cfg)}</table>"
         f'<h2>Profile</h2><pre>{_e(json.dumps(cfg["profile"], indent=2))}</pre>'

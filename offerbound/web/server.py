@@ -1,3 +1,4 @@
+import email.policy
 import json
 import queue
 import secrets
@@ -5,13 +6,14 @@ import socketserver
 import sys
 import threading
 import traceback
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import config, db, extract, paths, pipeline, qa, tailor
-from . import pages
+from . import onboarding, pages
 
 TOKEN = secrets.token_urlsafe(16)
 _TYPES = {".pdf": "application/pdf", ".html": "text/html; charset=utf-8", ".md": "text/markdown; charset=utf-8",
@@ -110,7 +112,8 @@ class Handler(BaseHTTPRequestHandler):
         self._run(self._post)
 
     def _get(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         cfg = config.load()
         conn = self.server.conn
         if path == "/":
@@ -119,7 +122,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, "", extra={"Location": f"/onboarding/{step}"})
             rows = db.list_jobs(conn, since_hours=24, min_score=cfg["preferences"]["min_score"], statuses=("new",),
                                 exclude_ineligible=True)
-            return self._send(200, pages.digest(rows, "last 24h", cfg, TOKEN))
+            notice = "First fetch running in the background. Reload in a minute." if "first=1" in url.query else ""
+            return self._send(200, pages.digest(rows, "last 24h", cfg, TOKEN, notice=notice))
+        if path.startswith("/onboarding/"):
+            return self._send(200, onboarding.page(cfg, _step(path[12:]), TOKEN))
         if path == "/all":
             rows = db.list_jobs(conn, since_hours=720, min_score=None, statuses=None, exclude_ineligible=False)
             return self._send(200, pages.digest(rows, "last 30 days", cfg, TOKEN, title="all"))
@@ -151,20 +157,38 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, "not found")
 
     def _post(self):
-        if not secrets.compare_digest(self.headers.get("X-OB-Token", ""), TOKEN):
-            raise HttpError(403, "forbidden")
         path = urlparse(self.path).path
+        ctype = self.headers.get("Content-Type", "")
+        is_json = ctype.startswith("application/json")
         length = _int(self.headers.get("Content-Length") or 0)
-        if length > 1_000_000:
+        if length < 0:
+            raise HttpError(400, "invalid content-length")
+        if length > (1_000_000 if is_json else 5_000_000):
             raise HttpError(413, "body too large")
-        try:
-            body = json.loads(self.rfile.read(length) or b"{}")
-        except ValueError:
-            raise HttpError(400, "invalid JSON")
-        if not isinstance(body, dict):
-            raise HttpError(400, "body must be an object")
+        raw = self.rfile.read(length)
+        body = {} if is_json else _form(raw, ctype)
+        if is_json:
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                raise HttpError(400, "invalid JSON")
+            if not isinstance(body, dict):
+                raise HttpError(400, "body must be an object")
+        token = self.headers.get("X-OB-Token") or str(body.get("ob_token") or "")
+        if not secrets.compare_digest(token, TOKEN):
+            raise HttpError(403, "forbidden")
         cfg = config.load()
         conn = self.server.conn
+        if path.startswith("/onboarding/"):
+            n = _step(path[12:])
+            errors = onboarding.STEPS[n - 1][3](cfg, body)
+            if errors:
+                return self._send(200, onboarding.page(cfg, n, TOKEN, body, errors))
+            if n not in cfg["onboarding"]["done_steps"]:
+                cfg["onboarding"]["done_steps"].append(n)
+            config.save(cfg)
+            nxt = "/?first=1" if n == len(onboarding.STEPS) else f"/onboarding/{n + 1}"
+            return self._send(302, "", extra={"Location": nxt})
         if path == "/api/status":
             jid = _int(body.get("id"))
             try:
@@ -204,6 +228,27 @@ def _int(value):
         raise HttpError(400, "invalid id")
 
 
+def _step(value):
+    n = _int(value) if value.isdigit() else 0
+    if not 1 <= n <= len(onboarding.STEPS):
+        raise HttpError(404, "no such step")
+    return n
+
+
+def _form(raw, ctype):
+    if ctype.startswith("multipart/form-data"):
+        msg = BytesParser(policy=email.policy.HTTP).parsebytes(f"Content-Type: {ctype}\r\n\r\n".encode() + raw)
+        out = {}
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if not name:
+                continue
+            data = part.get_payload(decode=True) or b""
+            out[name] = (part.get_filename() or "", data) if part.get_filename() is not None else data.decode("utf-8", "replace")
+        return out
+    return {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
+
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -211,6 +256,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port):
         super().__init__(("127.0.0.1", port), Handler)
         self.conn = db.connect()
+        onboarding.CTX["server"] = self
         self.tasks = {}
         self.queue = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()

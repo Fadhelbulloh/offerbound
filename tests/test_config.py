@@ -61,3 +61,19 @@ def test_mask():
     assert config.mask("sk-abcdef1234") == "••••1234"
     assert config.mask("") == ""
     assert config.mask("abc") == ""
+
+
+def test_load_merges_missing_keys_over_defaults():
+    paths.file("config.json").write_text('{"profile": {"name": "Ada"}, "llm": {"default": {"model": "m"}}}')
+    cfg = config.load()
+    assert cfg["profile"]["name"] == "Ada" and cfg["profile"]["links"] == []
+    assert cfg["llm"]["default"] == {"base_url": "", "api_key": "", "model": "m"}
+    assert cfg["onboarding"]["done_steps"] == [] and cfg["browser"] == {"enabled": False}
+
+
+def test_load_non_object_json_renames_and_returns_defaults():
+    paths.file("config.json").write_text("[]")
+    cfg = config.load()
+    assert cfg["preferences"]["min_score"] == 60
+    assert paths.file("config.json.bad").read_text() == "[]"
+    assert not paths.file("config.json").exists()
