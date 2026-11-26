@@ -1191,7 +1191,7 @@ def source_keys(cfg, name, mod, embedded=False):
     )
     link = terms + f' <a href="{_a(mod.KEY_URL)}" target="_blank" rel="noopener">Get an API key</a>'
     if embedded:
-        return f'<div data-source-key-fields class="source-key-fields">{link}{inputs}<button type="button" class="btn-sm" data-source-keys="{_a(name)}">Save key</button></div>'
+        return f'<div data-source-key-fields class="source-key-fields">{link}{inputs}<button type="button" data-source-keys="{_a(name)}" class="btn-sm">Save key</button></div>'
     return (f'{link}<form data-api="/api/source/keys" class="source-key-form"><input type="hidden" name="name" value="{_a(name)}">'
             f'{inputs}<button type="submit" class="btn-sm">Save</button></form>')
 

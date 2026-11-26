@@ -386,19 +386,21 @@ def test_design_doc_and_favicon_and_css_tokens(srv):
 
     root = Path(__file__).resolve().parent.parent
     design = (root / "DESIGN.md").read_text(encoding="utf-8")
-    assert "ENERGY 1 / RHYTHM 2 / MOTION 1" in design
-    assert "#1a1e1d" in design and "#6bc49c" in design
+    assert "Morning Signal Studio" in design
+    for hex_tok in ("#f4f5f7", "#e04f26", "#0c0d10", "#f0653c"):
+        assert hex_tok in design, hex_tok
 
     fav = get(srv, "/favicon.ico")
     assert fav.status in (200, 204)
 
     css = get(srv, "/static/style.css").body
     assert "prefers-reduced-motion: reduce" in css
-    assert ".workspace" in css and ".filter-rail" in css and ".status-bar" in css
-    assert ".notice-ok" in css and ".switch" in css
-    assert "opacity: .78" not in css
-    for var in ("--border-control", "--ok-border", "--warn-border", "--err-border", "--lane-border", "--sal-border"):
-        assert re.search(rf"{re.escape(var)}:\s*#[0-9a-fA-F]{{6}}", css), var
+    assert '[data-theme="dark"]' in css
+    for sel in (".app-shell", ".sidebar", ".inbox-split", ".filter-bar", ".job-row",
+                ".task-bar", ".feature-card", ".row-item", ".status-bar", ".notice-ok", ".switch"):
+        assert sel in css, sel
+    for var in ("--page", "--panel", "--rail", "--accent", "--accent-soft", "--ok", "--warn", "--err"):
+        assert re.search(rf"{re.escape(var)}:\s*#", css), var
 
 
 def test_all_jobs_filters_shortlist_and_pagination(srv, conn):
