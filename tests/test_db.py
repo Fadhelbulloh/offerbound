@@ -35,7 +35,7 @@ def test_connect_sets_up(conn):
     assert isinstance(conn, sqlite3.Connection)
     assert conn.row_factory is sqlite3.Row
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert db.get_meta(conn, "schema_version") == "2"
+    assert db.get_meta(conn, "schema_version") == "3"
     assert db.get_meta(conn, "missing") is None
     db.set_meta(conn, "k", "v")
     db.set_meta(conn, "k", "v2")
@@ -111,10 +111,10 @@ def test_migration_from_v1():
     raw.executescript(db._SCHEMA)
     raw.close()
     conn = db.connect()
-    assert db.get_meta(conn, "schema_version") == "2"
+    assert db.get_meta(conn, "schema_version") == "3"
     assert "rank_attempts" in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
     conn.close()
-    assert db.get_meta(db.connect(), "schema_version") == "2"
+    assert db.get_meta(db.connect(), "schema_version") == "3"
 
 
 def test_add_note_appends(conn):

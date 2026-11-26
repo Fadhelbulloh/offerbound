@@ -121,6 +121,13 @@ function call(api,body,b){
   });
 }
 document.addEventListener('click',function(e){
+  var saveKeys=e.target.closest('button[data-source-keys]');
+  if(saveKeys){
+    var fields=saveKeys.closest('[data-source-key-fields]'),keyBody={name:saveKeys.dataset.sourceKeys};
+    fields.querySelectorAll('input[type="password"]').forEach(function(input){keyBody[input.name.slice(keyBody.name.length+1)]=input.value;});
+    call('/api/source/keys',keyBody,saveKeys);
+    return;
+  }
   var add=e.target.closest('.row-add');
   if(add){
     var fs=add.closest('[data-rows]'),tpl=fs.querySelector('template');
@@ -380,6 +387,8 @@ def card(row, cfg=None, applied_page=False, detail_page=False):
     if link:
         via = f'<a href="{_a(link)}" target="_blank" rel="noopener">{via}</a>'
     tags = [f'#{row["id"]}', via, f'status: {_e(row["status"])}']
+    if "unavailable" in row.keys() and row["unavailable"]:
+        tags.append("No longer available" if row["unavailable"] == 1 else "Availability unconfirmed")
     if row["posted_at"] and local_time(row["posted_at"]):
         tags.append("posted " + local_time(row["posted_at"]))
     if applied_page and row["applied_at"]:
@@ -650,13 +659,31 @@ def _toggle(api, body, on, label):
         f'data-body="{_a(json.dumps(body))}"{" checked" if on else ""}><span>Enabled</span></label>'
     )
 
+def source_keys(cfg, name, mod, embedded=False):
+    terms = (f' <a href="{_a(mod.TOS_URL)}" target="_blank" rel="noopener">Terms</a>'
+             if getattr(mod, "TOS_URL", "") else "")
+    fields = getattr(mod, "KEY_FIELDS", ())
+    if not fields:
+        return terms
+    keys = cfg["sources"].get("keys", {}).get(name, {})
+    inputs = "".join(
+        f'<label>{_e(field)} <span class="meta">{_e("Key set: " + (config.mask(keys[field]) if len(keys[field]) > 4 else "••••") if keys.get(field) else "No key")}</span>'
+        f'<input type="password" name="{_a(name + "_" + field if embedded else field)}" autocomplete="off" value="" placeholder="Leave blank to keep stored key"></label>'
+        for field in fields
+    )
+    link = terms + f' <a href="{_a(mod.KEY_URL)}" target="_blank" rel="noopener">Get an API key</a>'
+    if embedded:
+        return f'<div data-source-key-fields>{link}{inputs}<button type="button" data-source-keys="{_a(name)}">Save key</button></div>'
+    return (f'{link}<form data-api="/api/source/keys"><input type="hidden" name="name" value="{_a(name)}">'
+            f'{inputs}<button type="submit">Save</button></form>')
+
 
 def sources(cfg, runs, watches, token=""):
     enabled = cfg["sources"].get("enabled", {})
     boards = "".join(
         f'<tr><td data-label="Source"><a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a></td>'
-        f'<td data-label="Terms" class="meta">{_e(m.TOS_NOTE)}</td>{_run_cells(runs.get(n))}'
-        f'<td data-label="Active" class="cell-actions">{_toggle("/api/source/toggle", {"name": n}, enabled.get(n, True), "Enable " + m.LABEL)}</td></tr>'
+        f'<td data-label="Terms" class="meta">{_e(m.TOS_NOTE)}{source_keys(cfg, n, m)}</td>{_run_cells(runs.get(n))}'
+        f'<td data-label="Active" class="cell-actions">{_toggle("/api/source/toggle", {"name": n}, enabled.get(n, getattr(m, "DEFAULT_ENABLED", True)), "Enable " + m.LABEL)}</td></tr>'
         for n, m in SOURCES.items()
     )
     feeds = "".join(

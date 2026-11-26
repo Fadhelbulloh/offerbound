@@ -260,10 +260,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.server.enqueue_fetch(cfg))
         if path.startswith("/api/task/") and path.endswith("/cancel"):
             return self._json(200, self.server.cancel(path[10:-7]))
+        if path == "/api/source/keys":
+            name = body.get("name")
+            if not isinstance(name, str) or name not in sources.SOURCES or not getattr(sources.SOURCES[name], "KEY_FIELDS", ()):
+                raise HttpError(400, "unknown key source")
+            fields = sources.SOURCES[name].KEY_FIELDS
+            for field in fields:
+                value = body.get(field, "")
+                if not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+                    raise HttpError(400, "invalid API key")
+            keys = cfg["sources"].setdefault("keys", {}).setdefault(name, {})
+            for field in fields:
+                if value := body.get(field, "").strip():
+                    keys[field] = value
+            config.save(cfg)
+            return self._json(200, {"ok": True})
         if path == "/api/source/toggle":
             name = str(body.get("name") or "")
             if name not in sources.SOURCES:
                 raise HttpError(400, "unknown source")
+            if body.get("enabled") and not sources.has_keys(cfg, name):
+                raise HttpError(400, "Add the API key first")
             cfg["sources"].setdefault("enabled", {})[name] = bool(body.get("enabled"))
             config.save(cfg)
             return self._json(200, {"ok": True})

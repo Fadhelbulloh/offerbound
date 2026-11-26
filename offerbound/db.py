@@ -58,7 +58,8 @@ CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id DESC);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 """
-_MIGRATIONS = {"2": "ALTER TABLE jobs ADD COLUMN rank_attempts INTEGER NOT NULL DEFAULT 0"}
+_MIGRATIONS = {"2": "ALTER TABLE jobs ADD COLUMN rank_attempts INTEGER NOT NULL DEFAULT 0",
+               "3": "ALTER TABLE jobs ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0"}
 MAX_RANK_ATTEMPTS = 2
 
 
@@ -171,6 +172,8 @@ def get_job(conn, job_id):
 
 def list_jobs(conn, since_hours, min_score, statuses, exclude_ineligible, limit=2000):
     clauses, params = [], []
+    if not statuses or any(s in ("new", "shortlist") for s in statuses):
+        clauses.append("unavailable = 0")
     if since_hours is not None:
         clauses.append("first_seen >= ?")
         params.append((datetime.now(timezone.utc) - timedelta(hours=since_hours)).isoformat())

@@ -1,0 +1,1 @@
+{"results":[{"jobId":1,"employerId":1,"employerName":"Acme","jobTitle":"Backend Engineer","description":"<p>Build Python services.</p>","locationName":"London","minimumSalary":80000,"maximumSalary":100000,"currency":"GBP","date":"25/11/2026","jobUrl":"https://example.com/jobs/1"},{"jobTitle":"Missing company"}],"totalResults":2}

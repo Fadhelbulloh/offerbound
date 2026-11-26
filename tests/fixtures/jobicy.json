@@ -1,0 +1,1 @@
+{"jobs":[{"id":1,"url":"https://example.com/jobs/acme-backend","jobTitle":"Backend Engineer","companyName":"Acme","jobGeo":"Canada","jobDescription":"<p>Build Python services.</p>","pubDate":"2026-11-25T10:00:00+00:00","salaryMin":100000,"salaryMax":140000,"salaryCurrency":"CAD","salaryPeriod":"yearly"},{"jobTitle":"Missing company"}],"nextCursor":null}

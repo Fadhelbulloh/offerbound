@@ -4,7 +4,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from .. import config, db, filters, llm, paths, pipeline, render, sources, watch
-from .pages import _a, _e, layout
+from .pages import _a, _e, layout, source_keys
 
 try:
     from .. import telegram
@@ -425,7 +425,9 @@ def models_save(cfg, form):
 def sources_render(cfg, form):
     enabled = cfg["sources"].get("enabled", {})
     boxes = "".join(
-        _chk(f"src_{n}", m.LABEL, f"src_{n}" in form if form else enabled.get(n, True), m.TOS_NOTE)
+        f'<a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a>'
+        + _chk(f"src_{n}", m.LABEL, f"src_{n}" in form if form else enabled.get(n, getattr(m, "DEFAULT_ENABLED", True)), m.TOS_NOTE)
+        + source_keys(cfg, n, m, embedded=True)
         for n, m in sources.SOURCES.items()
     )
     conn = CTX["server"].conn if "server" in CTX else None
@@ -444,6 +446,15 @@ def sources_render(cfg, form):
 
 
 def sources_save(cfg, form):
+    for name, mod in sources.SOURCES.items():
+        for field in getattr(mod, "KEY_FIELDS", ()):
+            value = form.get(name + "_" + field, "")
+            if not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+                return ["Invalid API key"]
+            if value.strip():
+                cfg["sources"].setdefault("keys", {}).setdefault(name, {})[field] = value.strip()
+    if any(f"src_{n}" in form and not sources.has_keys(cfg, n) for n in sources.SOURCES):
+        return ["Add the API key first"]
     cfg["sources"]["enabled"] = {n: f"src_{n}" in form for n in sources.SOURCES}
     url, company = form.get("watch_url", "").strip(), form.get("watch_company", "").strip()
     if url:

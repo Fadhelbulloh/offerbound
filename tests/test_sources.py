@@ -13,6 +13,9 @@ ROUTES = [
     ("remotive.com", "remotive.json"),
     ("weworkremotely.com", "weworkremotely.xml"),
     ("arbeitnow.com", "arbeitnow.json"),
+    ("jobicy.com", "jobicy.json"),
+    ("aidevboard.com", "aidevboard.json"),
+    ("reed.co.uk", "reed.json"),
     ("japan-dev.com/jobs/", "japandev_job.html"),
     ("japan-dev.com", "japandev.html"),
     ("https://x/feed", "weworkremotely.xml"),
@@ -34,7 +37,7 @@ def stub_http(monkeypatch, requested):
         requested.append(url)
         return _fixture_for(url)
 
-    def get_json(url, params=None):
+    def get_json(url, params=None, **kwargs):
         requested.append(url)
         return json.loads(_fixture_for(url))
 
@@ -64,13 +67,14 @@ def cfg_all_on():
     return {"sources": {"enabled": {}, "feeds": []}}
 
 def test_registry_keys():
-    assert list(SOURCES) == ["himalayas", "remoteok", "remotive", "weworkremotely", "arbeitnow", "japandev"]
+    assert list(SOURCES) == ["himalayas", "remoteok", "remotive", "weworkremotely", "arbeitnow", "japandev", "jobicy", "aidevboard", "reed"]
     for name, mod in SOURCES.items():
         assert mod.NAME == name and mod.LABEL and mod.HOME and mod.TOS_NOTE
 
 @pytest.mark.parametrize("name", list(SOURCES))
 def test_parse_fixture(name, stub_http):
-    jobs = SOURCES[name].fetch()
+    jobs = (SOURCES[name].fetch({"sources": {"keys": {"reed": {"api_key": "fictional-key"}}}})
+            if name == "reed" else SOURCES[name].fetch())
     assert jobs and all(j.company and j.title and j.url for j in jobs)
     assert all(j.source == name for j in jobs)
 

@@ -35,7 +35,7 @@ DEFAULTS = {
         "default": {"base_url": "", "api_key": "", "model": ""},
         "features": {f: {} for f in FEATURES},
     },
-    "sources": {"enabled": {}, "feeds": []},
+    "sources": {"enabled": {}, "feeds": [], "keys": {}},
     "telegram": {"enabled": False, "bot_token": "", "chat_id": ""},
     "schedule": {"daily_fetch": "07:00"},
     "browser": {"enabled": False},

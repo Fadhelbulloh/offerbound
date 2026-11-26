@@ -35,6 +35,29 @@ def test_toggle_persists(srv):
 def test_toggle_unknown_400(srv):
     assert post(srv, "/api/source/toggle", {"name": "nope", "enabled": True}).status == 400
 
+def test_key_source_toggle_requires_key(srv):
+    r = post(srv, "/api/source/toggle", {"name": "reed", "enabled": True})
+    assert r.status == 400 and json.loads(r.body) == {"error": "Add the API key first"}
+    assert not config.load()["sources"]["enabled"].get("reed")
+
+def test_source_key_save_blank_keeps_and_token_required(srv):
+    payload = {"name": "reed", "api_key": "private-key-abcd"}
+    assert _post(srv, "/api/source/keys", payload).status == 403
+    r = post(srv, "/api/source/keys", payload)
+    assert r.status == 200 and "private-key" not in r.body
+    assert config.load()["sources"]["keys"]["reed"] == {"api_key": "private-key-abcd"}
+    assert post(srv, "/api/source/keys", {"name": "reed", "api_key": " "}).status == 200
+    assert config.load()["sources"]["keys"]["reed"]["api_key"] == "private-key-abcd"
+    assert post(srv, "/api/source/toggle", {"name": "reed", "enabled": True}).status == 200
+    for path in ("/sources", "/onboarding/5"):
+        body = get(srv, path).body
+        assert "private-key" not in body and "Key set: ••••abcd" in body
+
+@pytest.mark.parametrize("payload", [{"name": "nope"}, {"name": "remoteok", "api_key": "x"},
+                                     {"name": "reed", "api_key": ["bad"]}, {"name": "reed", "api_key": "a\nb"}])
+def test_source_key_save_validates_boundary(srv, payload):
+    assert post(srv, "/api/source/keys", payload).status == 400
+
 
 def test_feed_add_rejects_linkedin(srv):
     r = post(srv, "/api/feed/add", {"url": "https://linkedin.com/x"})
@@ -100,4 +123,3 @@ def test_sources_destructive_buttons_have_confirm(srv, httpd, monkeypatch, stub_
     post(srv, "/api/watch/add", {"company": "Acme", "career_url": "https://acme.example/careers"})
     body = get(srv, "/sources").body
     assert "data-confirm=" in body
-

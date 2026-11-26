@@ -42,7 +42,7 @@ Starts a local server on `http://127.0.0.1:8787/` (bound to loopback only) and o
 2. Job preferences: countries, lanes (relocation / remote / local), roles, keywords, minimum score, daily fetch time.
 3. LLM connection: any OpenAI-compatible endpoint (OpenAI, OpenRouter, Ollama, LM Studio, ...). Test connection.
 4. Models per feature: default model, optional overrides for extract / rank / tailor / qa.
-5. Sources: toggle boards, add career pages to watch.
+5. Sources: toggle boards, save optional source API keys, add career pages to watch.
 6. Telegram (optional): your own bot token + chat ID, or skip.
 7. PDF check: reports whether WeasyPrint works.
 8. Finish: first fetch and rank, then the digest opens.
@@ -77,17 +77,26 @@ offerbound never submits an application for you. It prepares material; you apply
 
 Checked 2026-11-26. Each job card shows "via <source>" with a link back to the original posting.
 
-| Source | Method | ToS note | Checked |
-|---|---|---|---|
-| [Remote OK](https://remoteok.com) | Public API | Attribution and link back required | 2026-11-26 |
-| [Remotive](https://remotive.com) | Public API | Attribution and link back to the Remotive job page required; personal local use | 2026-11-26 |
-| [We Work Remotely](https://weworkremotely.com) | Public RSS feed | Attribution and link back | 2026-11-26 |
-| [Arbeitnow](https://www.arbeitnow.com) | Public API | Non-commercial, link back | 2026-11-26 |
-| [Himalayas](https://himalayas.app) | Public JSON API | Attribution required; API only, no page scraping | 2026-11-26 |
-| [Japan Dev](https://japan-dev.com) | Public listing pages | No terms page found; `robots.txt` allows job pages | 2026-11-26 |
-| Greenhouse, Lever, Ashby, SmartRecruiters, Workable | Public job board APIs | Only for companies you add as watch targets | 2026-11-26 |
-| Your RSS/Atom feeds | Feed parsing | You are responsible for the feed's terms | — |
-| IND NL, GOV.UK sponsor registers | Public government data | See Attribution | 2026-11-26 |
+| Source | Method | Key needed | ToS note | Checked |
+|---|---|---|---|---|
+| [Remote OK](https://remoteok.com) | Public API | No | Attribution and link back required | 2026-11-26 |
+| [Remotive](https://remotive.com) | Public API | No | Attribution and link back to the Remotive job page required; personal local use | 2026-11-26 |
+| [We Work Remotely](https://weworkremotely.com) | Public RSS feed | No | Attribution and link back | 2026-11-26 |
+| [Arbeitnow](https://www.arbeitnow.com) | Public API | No | Non-commercial, link back | 2026-11-26 |
+| [Himalayas](https://himalayas.app) | Public JSON API | No | Attribution required; API only, no page scraping | 2026-11-26 |
+| [Japan Dev](https://japan-dev.com) | Public listing pages | No | No terms page found; `robots.txt` allows job pages (existing integration, not reverified here) | 2026-11-26 |
+| [Jobicy](https://jobicy.com) | [Public JSON API](https://jobicy.com/jobs-rss-feed) | No | [Terms](https://jobicy.com/terms-and-conditions) permit official API; credit/link back, AI analysis allowed; hourly cache, ≤1 request/second, availability checks | 2026-11-26 |
+| [AI Dev Jobs](https://aidevboard.com) | [Public JSON API](https://aidevboard.com/docs) | No | [Terms](https://aidevboard.com/terms) permit application use; no standalone dataset resale; hourly IP throttle (observed 200/hour) | 2026-11-26 |
+| [Reed](https://www.reed.co.uk) | [Official Jobseeker API](https://www.reed.co.uk/developers/Jobseeker) | [Yes: your own API key](https://www.reed.co.uk/developers/Jobseeker#API-key) | [Private/domestic use only](https://www.reed.co.uk/policies#termsConditions), no commercial copying; disabled by default; authenticated live data not verified without a key | 2026-11-26 |
+| Greenhouse, Lever, Ashby, SmartRecruiters, Workable | Public job board APIs | No | Only for companies you add as watch targets | 2026-11-26 |
+| Your RSS/Atom feeds | Feed parsing | Depends on feed | You are responsible for the feed's terms | — |
+| IND NL, GOV.UK sponsor registers | Public government data | No | See Attribution | 2026-11-26 |
+
+No-key boards default on. Key-required boards default off, including existing installations; saving a key does not enable a board. Register your own key, save it on Sources or onboarding step 5, then enable the board. Blank password fields retain saved keys; UI displays only a masked status. Keys live under `sources.keys.<source>.<field>` in the local config. Missing keys skip requests with an “API key not set” source-run note.
+
+New API searches use the first preferred role, supported keyword/location filters, one 20-result page. Reed searches UK listings; it does not infer visa sponsorship or remote eligibility. Jobicy retains the original listing/apply URL, caches discovery hourly in-process, spaces requests by one second, checks up to 100 saved job statuses per hour (rotating batches; schedule persisted), hides closed/unknown jobs from active views while preserving marked application history. Unknown status is labeled unconfirmed, not closed. Schedule automated fetches away from minute `00`, as Jobicy requests. No automatic retry on rate-limit errors.
+
+Not added: Bundesagentur (automation restrictions, unofficial API); DevITjobs UK and The Muse (API/docs/terms unavailable); Adzuna (upstream exclusion not verified); Jooble (storage/AI permission and upstream exclusion unverified); Careerjet (independent job database forbidden); Findwork (terms/docs inaccessible); WhatJobs (AI use forbidden, LinkedIn partner). No LinkedIn, Glassdoor, or Indeed aggregator is intentionally integrated.
 
 LinkedIn and Wellfound are never fetched. Their terms prohibit automated access. You can add those jobs by pasting the text; the URL is stored as a reference only and is not requested, even with Playwright installed.
 
@@ -103,6 +112,9 @@ Job data is provided by:
 - [Arbeitnow](https://www.arbeitnow.com)
 - [Himalayas](https://himalayas.app)
 - [Japan Dev](https://japan-dev.com)
+- [Jobicy](https://jobicy.com) — listings credited and linked to their original Jobicy pages.
+- [AI Dev Jobs](https://aidevboard.com) — public API listings linked to the board's job pages.
+- [Reed](https://www.reed.co.uk) — optional official API, personal/private job search only; original Reed listing links retained.
 
 Sponsor data:
 
@@ -112,7 +124,7 @@ Sponsor data:
 ## Privacy
 
 - All data lives in `~/.offerbound/` (override with `OFFERBOUND_HOME`). Nothing leaves your machine except the requests you configured: job boards, the sponsor registers, your LLM endpoint, and Telegram if enabled.
-- Your LLM API key and Telegram bot token are stored in `~/.offerbound/config.json` with file mode `0600`. They are never logged and never rendered back in full in the UI.
+- Your LLM API key, source API keys, and Telegram bot token are stored in `~/.offerbound/config.json` with file mode `0600`. They are never logged and never rendered back in full in the UI. Source-run errors redact plain, URL-encoded, and Basic-auth-encoded source keys.
 - Your salary floor is stored locally and never sent to the LLM.
 - No telemetry, no analytics, no update checks.
 
