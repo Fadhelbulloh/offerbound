@@ -1,0 +1,28 @@
+{
+ "0-legal-notice": "Legal warning - Hey, thanks for using Remotive's API, we appreciate it! Please note that API documentation and access is",
+ "job-count": 2,
+ "jobs": [
+  {
+   "id": 2091179,
+   "url": "https://remotive.com/remote-jobs/software-development/wordpress-theme-plugin-developer-2091179",
+   "title": "WordPress Theme & Plugin Developer",
+   "company_name": "Steward Web Development",
+   "job_type": "contract",
+   "publication_date": "2026-11-24T10:31:32",
+   "candidate_required_location": "Americas, LATAM, Canada, USA timezones",
+   "salary": "$57K - $67K",
+   "description": "<p style=\"--tw-border-spacing-x: 0; --tw-border-spacing-y: 0; --tw-translate-x: 0; --tw-translate-y: 0; --tw-rotate: 0; --tw-skew-x: 0; --tw-skew-y: 0; --tw-sca"
+  },
+  {
+   "id": 2091177,
+   "url": "https://remotive.com/remote-jobs/all-others/content-reviewer-united-states-2091177",
+   "title": "Content Reviewer - United States",
+   "company_name": "TELUS Digital",
+   "job_type": "part_time",
+   "publication_date": "2026-11-19T14:58:42",
+   "candidate_required_location": "USA",
+   "salary": "$14/hour",
+   "description": "<p style=\"--tw-border-spacing-x: 0; --tw-border-spacing-y: 0; --tw-translate-x: 0; --tw-translate-y: 0; --tw-rotate: 0; --tw-skew-x: 0; --tw-skew-y: 0; --tw-sca"
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss">
+  <channel>
+    <title>We Work Remotely: Remote jobs in design, programming, marketing and more</title>
+    <link>https://weworkremotely.com/categories/remote-programming-jobs.rss</link>
+    <description>We Work Remotely: Remote jobs in design, programming, marketing and more</description>
+    <language>en-US</language>
+    <ttl>60</ttl>
+    <item>
+      <title>EPAM Systems: Senior Web Application Security Engineer</title>
+      <region>Anywhere in the World</region>
+      <category>Full-Stack Programming</category>
+      <description>&lt;p&gt;Trimmed description.&lt;/p&gt;</description>
+      <pubDate>Thu, 05 Nov 2026 21:24:38 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/epam-systems-senior-web-application-security-engineer</guid>
+      <link>https://weworkremotely.com/remote-jobs/epam-systems-senior-web-application-security-engineer</link>
+    </item>
+    <item>
+      <media:content url="https://wwr-pro.s3.amazonaws.com/logos/0171/6696/logo.gif" type="image/png"/>
+      <title>Vertican: Senior Applied AI Engineer, Document Intelligence</title>
+      <region>Anywhere in the World</region>
+      <category>Back-End Programming</category>
+      <description>&lt;p&gt;Trimmed description.&lt;/p&gt;</description>
+      <pubDate>Thu, 05 Nov 2026 17:12:27 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/vertican-senior-applied-ai-engineer-document-intelligence</guid>
+      <link>https://weworkremotely.com/remote-jobs/vertican-senior-applied-ai-engineer-document-intelligence</link>
+    </item>
+  </channel>
+</rss>

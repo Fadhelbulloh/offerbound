@@ -1,0 +1,107 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from offerbound import db, http
+from offerbound.sources import SOURCES, fetch_enabled
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ROUTES = [
+    ("himalayas.app", "himalayas.json"),
+    ("remoteok.com", "remoteok.json"),
+    ("remotive.com", "remotive.json"),
+    ("weworkremotely.com", "weworkremotely.xml"),
+    ("arbeitnow.com", "arbeitnow.json"),
+    ("japan-dev.com/jobs/", "japandev_job.html"),
+    ("japan-dev.com", "japandev.html"),
+    ("https://x/feed", "weworkremotely.xml"),
+]
+
+def _fixture_for(url):
+    for needle, name in ROUTES:
+        if needle in url:
+            return (FIXTURES / name).read_text()
+    raise AssertionError("unexpected url " + url)
+
+@pytest.fixture
+def requested():
+    return []
+
+@pytest.fixture
+def stub_http(monkeypatch, requested):
+    def get_text(url):
+        requested.append(url)
+        return _fixture_for(url)
+
+    def get_json(url, params=None):
+        requested.append(url)
+        return json.loads(_fixture_for(url))
+
+    monkeypatch.setattr(http, "get_text", get_text)
+    monkeypatch.setattr(http, "get_json", get_json)
+    return requested
+
+@pytest.fixture
+def stub_http_failing_remotive(monkeypatch, stub_http):
+    real = http.get_json
+
+    def get_json(url, params=None):
+        if "remotive.com" in url:
+            raise RuntimeError("boom")
+        return real(url, params)
+
+    monkeypatch.setattr(http, "get_json", get_json)
+    return stub_http
+
+@pytest.fixture
+def conn():
+    c = db.connect()
+    yield c
+    c.close()
+
+def cfg_all_on():
+    return {"sources": {"enabled": {}, "feeds": []}}
+
+def test_registry_keys():
+    assert list(SOURCES) == ["himalayas", "remoteok", "remotive", "weworkremotely", "arbeitnow", "japandev"]
+    for name, mod in SOURCES.items():
+        assert mod.NAME == name and mod.LABEL and mod.HOME and mod.TOS_NOTE
+
+@pytest.mark.parametrize("name", list(SOURCES))
+def test_parse_fixture(name, stub_http):
+    jobs = SOURCES[name].fetch()
+    assert jobs and all(j.company and j.title and j.url for j in jobs)
+    assert all(j.source == name for j in jobs)
+
+def test_remotive_source_url(stub_http):
+    jobs = SOURCES["remotive"].fetch()
+    assert all(j.source_url and "remotive.com" in j.source_url for j in jobs)
+
+def test_one_source_failure_isolated(conn, stub_http_failing_remotive):
+    jobs = fetch_enabled(conn, cfg_all_on())
+    assert jobs
+    runs = db.last_source_runs(conn)
+    assert runs["remotive"]["ok"] == 0
+    assert "RuntimeError: boom" in runs["remotive"]["error"]
+    assert runs["remoteok"]["ok"] == 1 and runs["remoteok"]["count"] == 2
+
+def test_disabled_not_called(conn, stub_http):
+    cfg = cfg_all_on()
+    cfg["sources"]["enabled"]["remoteok"] = False
+    jobs = fetch_enabled(conn, cfg)
+    assert jobs
+    assert not any("remoteok.com" in u for u in stub_http)
+    assert "remoteok" not in db.last_source_runs(conn)
+
+def test_user_feed(conn, stub_http):
+    cfg = cfg_all_on()
+    cfg["sources"]["enabled"] = {name: False for name in SOURCES}
+    cfg["sources"]["feeds"] = [
+        {"url": "https://x/feed", "label": "X", "enabled": True},
+        {"url": "https://x/off", "label": "Off", "enabled": False},
+    ]
+    jobs = fetch_enabled(conn, cfg)
+    assert jobs and all(j.source == "feed:https://x/feed" for j in jobs)
+    assert "https://x/off" not in stub_http
+    assert db.last_source_runs(conn)["feed:https://x/feed"]["count"] == len(jobs)

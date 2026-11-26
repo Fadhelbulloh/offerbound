@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import re
 from dataclasses import dataclass
@@ -106,6 +107,12 @@ def normalize(raw):
         salary_period=(str(raw.get("salary_period") or "").lower() or None),
     )
 
+
+def epoch_iso(value):
+    try:
+        return datetime.datetime.fromtimestamp(int(value), datetime.timezone.utc).isoformat()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
 
 def _int_or_none(value):
     try:

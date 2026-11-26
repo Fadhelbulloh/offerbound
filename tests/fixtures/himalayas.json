@@ -1,0 +1,34 @@
+{
+ "jobs": [
+  {
+   "title": "Rust Architect / Backend Developer",
+   "excerpt": "Rust Architect / Backend Developer Pay: $50\u2013$70/hour Location: Global, fully remote Job Type: Contractor (~15 hours per week) Schedule: Flexible\u2014you can choose ",
+   "companyName": "micro1",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "hourly",
+   "currency": "USD",
+   "locationRestrictions": [],
+   "description": "<h3>Rust Architect / Backend Developer</h3><p><strong>Pay:</strong> $50\u2013$70/hour</p><p><strong>Location:</strong> Global, fully remote</p><p><strong>Job Type:</",
+   "pubDate": 1792901119,
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/rust-architect-backend-developer?utm_source=api",
+   "guid": "https://himalayas.app/companies/micro1/jobs/rust-architect-backend-developer"
+  },
+  {
+   "title": "Backend Developer",
+   "excerpt": "About BJAK The original mission of BJAK is we believe people deserve smarter ways to plan, save and grow their money.",
+   "companyName": "Bjak",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "currency": null,
+   "locationRestrictions": [
+    "Indonesia"
+   ],
+   "description": "<h3><strong>About BJAK</strong></h3><p>The original mission of BJAK is we believe people deserve smarter ways to plan, save and grow their money. This is the or",
+   "pubDate": 1794967266,
+   "applicationLink": "https://himalayas.app/companies/bjak/jobs/backend-developer?utm_source=api",
+   "guid": "https://himalayas.app/companies/bjak/jobs/backend-developer"
+  }
+ ]
+}
