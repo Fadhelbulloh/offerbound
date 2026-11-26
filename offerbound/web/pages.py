@@ -139,7 +139,11 @@ def card(row, cfg=None, applied_page=False):
 def digest(rows, window_label, cfg=None, token="", title="digest", notice=""):
     cards = "".join(card(r, cfg) for r in rows) or '<div class="empty-state"><p>Nothing to show.</p></div>'
     note = f'<p class="notice">{_e(notice)}</p>' if notice else ""
-    return layout(title, f"{note}<h2>{_e(window_label)}</h2>{cards}", token, current=title,
+    add = ('<details class="add-job"><summary>Add a job</summary><form data-api="/api/add">'
+           '<label>Job URL<input type="url" name="url"></label>'
+           '<label>Or paste the job text<textarea name="text" rows="4"></textarea></label>'
+           '<button type="submit">add</button></form></details>')
+    return layout(title, f"{note}{add}<h2>{_e(window_label)}</h2>{cards}", token, current=title,
                   sub=f"{len(rows)} jobs, {window_label}")
 
 

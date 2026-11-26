@@ -192,3 +192,15 @@ def test_task_error_no_traceback(srv, ranked_job, monkeypatch):
 def test_api_bad_status_json_error(srv, ranked_job):
     r = post(srv, "/api/status", {"id": ranked_job, "status": "bogus"}, token=srv[2])
     assert r.status == 400 and json.loads(r.body)["error"]
+
+def test_digest_has_add_form(srv):
+    body = get(srv, "/").body
+    assert 'data-api="/api/add"' in body and 'name="text"' in body
+
+def test_api_add(srv, monkeypatch):
+    from offerbound import extract
+    seen = []
+    monkeypatch.setattr(extract, "add", lambda conn, cfg, url, text: seen.append((url, text)) or 7)
+    r = post(srv, "/api/add", {"url": "https://acme.example/j", "text": ""}, token=srv[2])
+    assert r.status == 200 and json.loads(r.body) == {"ok": True, "id": 7}
+    assert seen == [("https://acme.example/j", None)]
