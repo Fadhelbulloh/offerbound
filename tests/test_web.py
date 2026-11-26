@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import http.client
 import json
 import threading
@@ -289,8 +290,87 @@ def test_api_add(srv, monkeypatch):
     seen = []
     monkeypatch.setattr(extract, "add", lambda conn, cfg, url, text: seen.append((url, text)) or 7)
     r = post(srv, "/api/add", {"url": "https://acme.example/j", "text": ""}, token=srv[2])
-    assert r.status == 200 and json.loads(r.body) == {"ok": True, "id": 7}
+    body = json.loads(r.body)
+    assert r.status == 200 and body["queued"] is True
+    rec = _poll(srv, body["task"])
+    assert rec["state"] == "done" and rec["result"] == {"id": 7}
+    assert (rec["kind"], rec["label"], rec["feature"]) == ("add", "Add job: acme.example", "extract")
+    assert "sk-secret-abcd" not in get(srv, "/api/tasks").body
     assert seen == [("https://acme.example/j", None)]
+
+
+@pytest.mark.parametrize("body", [{}, {"text": "  "}, {"url": "https://www.linkedin.com/jobs/view/1"}])
+def test_api_add_validation_before_enqueue(srv, httpd, body, monkeypatch):
+    from offerbound import extract
+    monkeypatch.setattr(extract, "add", lambda *a: pytest.fail("must validate before extraction"))
+    assert post(srv, "/api/add", body, token=srv[2]).status == 400
+    assert not httpd.tasks
+
+
+@pytest.mark.parametrize("payload,key,label", [
+    ({"url": "https://acme.example/j"}, "https://acme.example/j", "acme.example"),
+    ({"text": "job text"}, hashlib.sha1(b"job text").hexdigest()[:12], "pasted text"),
+])
+def test_api_add_dedupes(srv, httpd, monkeypatch, payload, key, label):
+    from offerbound import extract
+    gate = threading.Event()
+    monkeypatch.setattr(extract, "add", lambda *a: gate.wait(3) and 7)
+    try:
+        a = json.loads(post(srv, "/api/add", payload, token=srv[2]).body)
+        b = json.loads(post(srv, "/api/add", payload, token=srv[2]).body)
+        assert b == {"queued": True, "task": a["task"], "duplicate": True}
+        assert httpd.tasks[a["task"]]["job"] == key
+        assert httpd.tasks[a["task"]]["label"] == "Add job: " + label
+    finally:
+        gate.set()
+    assert _poll(srv, a["task"])["result"] == {"id": 7}
+
+
+def test_enqueue_prunes_only_finished_older_than_hour(srv, httpd):
+    for tid, state, age in [("old", "done", 3601), ("failed", "error", 3601),
+                            ("cancelled", "cancelled", 3601), ("recent", "done", 3599),
+                            ("active", "running", 7200)]:
+        httpd.tasks[tid] = {"id": tid, "state": state, "_t1": time.monotonic() - age,
+                            "kind": "test", "job": tid}
+    task = httpd.enqueue(lambda t: None)
+    assert set(httpd.tasks) == {"recent", "active", task["task"]}
+
+
+def test_telegram_add_uses_same_queue(srv, httpd, cfg, monkeypatch):
+    from offerbound import extract, telegram
+    gate, sent = threading.Event(), []
+    monkeypatch.setattr(extract, "add", lambda *a: gate.wait(3) and 7)
+    monkeypatch.setattr(telegram, "send", lambda cfg, text: sent.append(text))
+    try:
+        assert telegram.handle(httpd.conn, cfg, "add", "job text", server=httpd) == "Queued, I'll message you when done"
+        task = next(iter(httpd.tasks))
+        res = json.loads(post(srv, "/api/add", {"text": "job text"}, token=srv[2]).body)
+        assert res == {"queued": True, "task": task, "duplicate": True}
+        assert not sent
+    finally:
+        gate.set()
+    assert _poll(srv, task)["result"] == {"id": 7}
+    assert sent == ["Added. /show 7"]
+
+
+def test_add_cancel_does_not_save_job(srv, httpd, monkeypatch):
+    from offerbound import llm
+    started, release = threading.Event(), threading.Event()
+
+    def complete(*a, **kw):
+        started.set()
+        release.wait(3)
+        return {"company": "Acme", "title": "Engineer", "description": "Job"}
+
+    monkeypatch.setattr(llm, "complete_json", complete)
+    try:
+        tid = json.loads(post(srv, "/api/add", {"text": "job text"}, token=srv[2]).body)["task"]
+        assert started.wait(1)
+        assert post(srv, f"/api/task/{tid}/cancel", {}, token=srv[2]).status == 200
+    finally:
+        release.set()
+    assert _poll(srv, tid)["state"] == "cancelled"
+    assert httpd.conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
 
 def test_out_is_sandboxed(srv):
     p = paths.file("out", "1", "qa.html")
@@ -385,5 +465,3 @@ def test_settings_human_summary_aria_and_empty_states(srv, conn, cfg, ranked_job
     assert get(srv, "/all?min_score=%C2%B2").status == 200
     assert get(srv, "/all?min_score=99999999999999999999999999").status == 200
     assert "innerHTML" not in j_body
-
-

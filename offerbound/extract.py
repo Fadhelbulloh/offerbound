@@ -79,12 +79,21 @@ def _from_url(cfg, url):
     return job
 
 
-def add(conn, cfg, url, text):
+def validate(url, text):
+    if url is not None and not isinstance(url, str) or text is not None and not isinstance(text, str):
+        raise ValueError("URL and job text must be strings")
+    url, text = (url or "").strip() or None, (text or "").strip() or None
     if not url and not text:
         raise ValueError("Provide a job URL or paste the job text")
     if url and http.is_blocked(url) and not text:
         raise ValueError("Paste the job text for LinkedIn/Wellfound jobs")
+    return url, text
+
+
+def add(conn, cfg, url, text):
+    url, text = validate(url, text)
     job = _llm_extract(text, url) if text else _from_url(cfg, url)
+    llm.check_cancel()
     job.sponsor_signal = filters.sponsor_signal(job, sponsors.load())
     job_id, _ = db.upsert_job(conn, job)
     return job_id

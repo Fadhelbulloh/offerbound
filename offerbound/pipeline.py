@@ -1,11 +1,17 @@
 import logging
+import os
 import threading
+import time
 from dataclasses import dataclass, field
 
-from . import db, filters, normalize, rank, sources, sponsors, watch
+from . import db, filters, normalize, paths, rank, sources, sponsors, watch
 
 _lock = threading.RLock()
 log = logging.getLogger("offerbound")
+
+
+class FetchRunning(RuntimeError):
+    pass
 
 
 @dataclass
@@ -15,6 +21,7 @@ class FetchResult:
     inserted: int = 0
     updated: int = 0
     errors: list = field(default_factory=list)
+    ranked: int = 0
 
 
 def _registers():
@@ -52,9 +59,29 @@ def _fetch(conn, cfg):
 
 
 def run_daily(conn, cfg, progress=None):
-    with _lock:
-        if progress:
-            progress("fetching sources")
-        result = run_fetch(conn, cfg)
-        rank.rank_pending(conn, cfg, progress=progress)
-    return result
+    lock = paths.file("run", "fetch.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime <= 7200:
+                    raise FetchRunning("A fetch is already running.")
+                lock.unlink()
+            except FileNotFoundError:
+                pass
+    try:
+        with _lock:
+            if progress:
+                progress("fetching sources")
+            result = run_fetch(conn, cfg)
+            result.ranked = rank.rank_pending(conn, cfg, progress=progress)
+        return result
+    finally:
+        try:
+            if lock.exists() and lock.stat().st_ino == os.fstat(fd).st_ino:
+                lock.unlink()
+        finally:
+            os.close(fd)

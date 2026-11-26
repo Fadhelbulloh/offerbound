@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlencode
 
 import pytest
-from test_web import Resp, get, httpd, srv  # noqa: F401
+from test_web import Resp, _poll, get, httpd, srv  # noqa: F401
 
 from offerbound import config, db, llm, paths, pipeline, watch
 from offerbound.web import onboarding
@@ -238,7 +238,14 @@ def test_ai_cleanup_button_and_action(srv, cfg, monkeypatch):
         return "```markdown\n# Jane Example\n\n- clean <b>\n```"
     monkeypatch.setattr(llm, "complete", fake)
     r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "JANE EXAMPLE\nraw text", "name": "Jane"})
-    assert r.status == 200 and "# Jane Example\n\n- clean &lt;b&gt;" in r.body and "```" not in r.body
+    assert r.status == 200 and "Cleaning up in the background…" in r.body
+    import re
+    task = re.search(r'data-poll-task="([^"]+)"', r.body)[1]
+    rec = _poll(srv, task)
+    assert rec["state"] == "done" and rec["result"] == {"cv_markdown": "# Jane Example\n\n- clean <b>"}
+    assert rec["kind"] == "cleanup" and rec["feature"] == "extract" and rec["job"] == "cv"
+    assert 'id="cleanup-error"' in r.body and 'name="cv_text"' in r.body
+    assert "sk-secret-abcd" not in get(srv, "/api/tasks").body
     assert seen["feature"] == "extract" and "raw text" in seen["prompt"] and "424242" not in seen["prompt"]
     assert seen["max_tokens"] == 4096 and 'class="notice-ok"' in r.body
     assert paths.file("cv", "cv.md").read_text() == "JANE EXAMPLE\nraw text" and _done() == [1, 2, 3]
@@ -246,9 +253,35 @@ def test_ai_cleanup_button_and_action(srv, cfg, monkeypatch):
         raise llm.LLMError("401 Unauthorized")
     monkeypatch.setattr(llm, "complete", boom)
     r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "raw"})
-    assert r.status == 200 and "AI clean-up failed" in r.body and "API key was rejected" in r.body
+    task = re.search(r'data-poll-task="([^"]+)"', r.body)[1]
+    rec = _poll(srv, task)
+    assert rec["state"] == "error" and "AI clean-up failed" in rec["error"] and "API key was rejected" in rec["error"]
     r = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": ""})
     assert r.status == 200 and "CV text is required" in r.body
+
+
+def test_cleanup_dedupes_and_cancels(srv, httpd, monkeypatch):
+    import re
+    import threading
+    started, release = threading.Event(), threading.Event()
+
+    def complete(*a, **kw):
+        started.set()
+        release.wait(3)
+        llm.check_cancel()
+        return "# Clean"
+
+    monkeypatch.setattr(llm, "complete", complete)
+    try:
+        a = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "raw"})
+        tid = re.search(r'data-poll-task="([^"]+)"', a.body)[1]
+        assert started.wait(1)
+        b = post_form(srv, "/onboarding/1", {"action": "ai_cleanup", "cv_text": "raw again"})
+        assert f'data-poll-task="{tid}"' in b.body and len(httpd.tasks) == 1
+        httpd.cancel(tid)
+    finally:
+        release.set()
+    assert _poll(srv, tid)["state"] == "cancelled"
 
 def test_step1_requires_cv(srv):
     r = post_form(srv, "/onboarding/1", {"cv_text": "", "name": "Ada"})
@@ -476,4 +509,3 @@ def test_onboarding_ux_focused_mode_presets_and_notices(srv, cfg, monkeypatch):
     config.save(cfg)
     edit3 = get(srv, "/onboarding/3")
     assert "/settings" in edit3.body and 'href="/applied"' in edit3.body
-

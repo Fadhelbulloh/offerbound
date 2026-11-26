@@ -1,8 +1,10 @@
+import os
 import threading
+import time
 
 import pytest
 
-from offerbound import db, llm, normalize, pipeline, sources, sponsors, watch
+from offerbound import db, llm, normalize, paths, pipeline, sources, sponsors, watch
 from offerbound.config import DEFAULTS
 
 CFG = {
@@ -71,6 +73,40 @@ def test_run_daily_ranks(conn, stub_sources, monkeypatch):
     r = pipeline.run_daily(conn, CFG)
     assert r.inserted == 2
     assert conn.execute("SELECT count(*) FROM jobs WHERE score = 70").fetchone()[0] == 2
+
+
+def test_run_daily_rejects_concurrent_run(conn, stub_sources, monkeypatch):
+    lock = paths.file("run", "fetch.lock")
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **kw: {"score": 70, "reason": "fine"})
+
+    def progress(text):
+        assert lock.exists()
+        with pytest.raises(pipeline.FetchRunning, match="A fetch is already running."):
+            pipeline.run_daily(conn, CFG)
+
+    assert pipeline.run_daily(conn, CFG, progress=progress).inserted == 2
+    assert not lock.exists()
+
+
+def test_run_daily_reclaims_stale_lock(conn, stub_sources, monkeypatch):
+    lock = paths.file("run", "fetch.lock")
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    os.utime(lock, (time.time() - 7201,) * 2)
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **kw: {"score": 70, "reason": "fine"})
+    assert pipeline.run_daily(conn, CFG).inserted == 2
+    assert not lock.exists()
+
+
+def test_run_daily_releases_lock_on_error(conn, monkeypatch):
+    def fail(*a):
+        assert paths.file("run", "fetch.lock").exists()
+        raise ZeroDivisionError
+
+    monkeypatch.setattr(pipeline, "run_fetch", fail)
+    with pytest.raises(ZeroDivisionError):
+        pipeline.run_daily(conn, CFG)
+    assert not paths.file("run", "fetch.lock").exists()
 
 def test_run_fetch_holds_lock(conn, monkeypatch):
     seen = []

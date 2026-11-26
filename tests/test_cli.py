@@ -2,7 +2,7 @@ import socket
 
 import pytest
 
-from offerbound import __version__, cli, config, pipeline, rank
+from offerbound import __version__, cli, config, paths, pipeline, rank
 
 
 @pytest.fixture
@@ -35,7 +35,21 @@ def test_fetch_prints_counts(monkeypatch, capsys):
     cfg["onboarding"]["done_steps"] = list(range(1, config.ONBOARDING_STEPS + 1))
     config.save(cfg)
     monkeypatch.setattr(pipeline, "run_fetch", lambda conn, cfg: pipeline.FetchResult(fetched=4, inserted=2, updated=1, screened_out=1))
-    monkeypatch.setattr(rank, "rank_pending", lambda conn, cfg: 2)
+    monkeypatch.setattr(rank, "rank_pending", lambda conn, cfg, **kw: 2)
     assert cli.main(["fetch"]) == 0
     out = capsys.readouterr().out
     assert "fetched 4" in out and "2 new" in out and "ranked 2" in out
+
+
+def test_fetch_exits_when_another_process_holds_lock(monkeypatch, capsys):
+    cfg = config.load()
+    cfg["onboarding"]["done_steps"] = list(range(1, config.ONBOARDING_STEPS + 1))
+    config.save(cfg)
+    lock = paths.file("run", "fetch.lock")
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    monkeypatch.setattr(pipeline, "run_fetch", lambda *a: pytest.fail("must not fetch"))
+    monkeypatch.setattr(rank, "rank_pending", lambda *a: pytest.fail("must not rank"))
+    assert cli.main(["fetch"]) == 1
+    assert capsys.readouterr().out == "A fetch is already running.\n"
+    assert lock.exists()

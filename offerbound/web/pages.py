@@ -83,6 +83,7 @@ function doneLinks(res,jobId){
 function poll(id,b,old,api,body){
   fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
     if(t.state==='done'){
+      if(api==='/api/add'&&t.result&&t.result.id){location.href='/job/'+encodeURIComponent(t.result.id);return;}
       if(api==='/api/tailor'&&location.pathname.indexOf('/job/')!==0){
         if(b){b.disabled=false;b.textContent='Tailored ✓';}
         announce('Tailored documents ready:','is-ok',doneLinks(t.result,body&&body.id));
@@ -181,14 +182,32 @@ document.addEventListener('submit',function(e){
 var firstNotice=document.querySelector('[data-poll-task]');
 if(firstNotice&&firstNotice.dataset.pollTask){
   (function waitFirst(tid,tries,errs){
-    if(tries>120||errs>3)return;
+    if(!firstNotice.hasAttribute('data-cleanup')&&(tries>120||errs>3))return;
     fetch('/api/task/'+encodeURIComponent(tid)).then(function(r){
       if(!r.ok)throw new Error('status');
       return r.json();
     }).then(function(t){
-      if(t.state==='done'||t.state==='error')location.href='/';
-      else if(t.state)setTimeout(function(){waitFirst(tid,tries+1,0)},1500);
+      if(firstNotice.hasAttribute('data-cleanup')){
+        document.getElementById('cleanup-error').hidden=true;
+        if(t.state==='done'){
+          firstNotice.querySelector('textarea[name="cv_text"]').value=t.result.cv_markdown;
+          announce('Cleaned up with AI. Review the Markdown, then click Save.','is-ok');
+          return;
+        }
+        if(t.state==='error'||t.state==='cancelled'){
+          var err=document.getElementById('cleanup-error');
+          err.textContent=t.state==='cancelled'?'Clean-up cancelled.':String(t.error||'AI clean-up failed');
+          err.hidden=false;
+          return;
+        }
+      }else if(t.state==='done'||t.state==='error'||t.state==='cancelled'){location.href='/';return;}
+      if(t.state)setTimeout(function(){waitFirst(tid,tries+1,0)},1500);
     }).catch(function(){
+      if(firstNotice.hasAttribute('data-cleanup')){
+        var err=document.getElementById('cleanup-error');
+        err.textContent='Lost connection to local server. Waiting to reconnect…';
+        err.hidden=false;
+      }
       setTimeout(function(){waitFirst(tid,tries+1,errs+1)},2000);
     });
   })(firstNotice.dataset.pollTask,0,0);
@@ -212,7 +231,7 @@ function taskLine(t){
   txt.textContent=bits.join(' · ');
   li.appendChild(txt);
   if(t.state==='done'){
-    doneLinks(t.result,t.job).forEach(function(l){
+    doneLinks(t.result,t.kind==='add'?t.result&&t.result.id:t.kind==='cleanup'?null:t.job).forEach(function(l){
       var a=document.createElement('a');a.href=l.href;a.textContent=l.label;
       if(l.blank){a.target='_blank';a.rel='noopener';}
       li.appendChild(a);

@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from logging.handlers import RotatingFileHandler
 
-from . import __version__, config, db, paths, pipeline, rank, scheduler, telegram
+from . import __version__, config, db, paths, pipeline, scheduler, telegram
 from .web.server import make_server
 
 
@@ -27,9 +27,14 @@ def _fetch():
         print("Onboarding incomplete. Run `offerbound` and finish setup in the browser first.")
         return 1
     conn = db.connect()
-    r = pipeline.run_fetch(conn, cfg)
-    ranked = rank.rank_pending(conn, cfg)
-    print(f"fetched {r.fetched}, {r.inserted} new, {r.updated} updated, {r.screened_out} screened out, ranked {ranked}")
+    try:
+        r = pipeline.run_daily(conn, cfg)
+    except pipeline.FetchRunning as exc:
+        print(str(exc))
+        return 1
+    finally:
+        conn.close()
+    print(f"fetched {r.fetched}, {r.inserted} new, {r.updated} updated, {r.screened_out} screened out, ranked {r.ranked}")
     for e in r.errors:
         print("error:", e)
     return 0

@@ -79,6 +79,9 @@ def _handle(conn, cfg, cmd, arg, server=None):
         if not arg:
             return "Usage: /add <url or pasted job text>"
         is_url = arg.startswith("http")
+        if server is not None:
+            res = server.enqueue_add(cfg, arg if is_url else None, None if is_url else arg, notify=True)
+            return "Add already in progress; wait for it to finish." if res.get("duplicate") else "Queued, I'll message you when done"
         job_id = extract.add(conn, cfg, arg if is_url else "", "" if is_url else arg)
         return f"Added. /show {job_id}"
     head, _, rest = arg.partition("\n") if cmd == "qa" else arg.partition(" ")

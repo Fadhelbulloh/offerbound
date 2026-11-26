@@ -1,4 +1,5 @@
 import email.policy
+import hashlib
 import json
 import queue
 import secrets
@@ -244,10 +245,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "id": jid})
         if path == "/api/add":
             try:
-                jid = extract.add(conn, cfg, body.get("url") or None, body.get("text") or None)
+                res = self.server.enqueue_add(cfg, body.get("url"), body.get("text"))
             except ValueError as exc:
                 raise HttpError(400, str(exc))
-            return self._json(200, {"ok": True, "id": jid})
+            return self._json(200, res)
         if path == "/api/tailor":
             jid = _int(body.get("id"))
             return self._json(200, self.server.enqueue_tailor(cfg, jid))
@@ -374,6 +375,10 @@ class Server(ThreadingHTTPServer):
         One active task per (kind, job): a repeat click returns the existing id with duplicate=True.
         """
         with self._lock:
+            # ponytail: retain finished tasks for one hour; use durable history if longer retention is needed.
+            for tid, rec in list(self.tasks.items()):
+                if rec["state"] not in _ACTIVE and rec.get("_t1") is not None and time.monotonic() - rec["_t1"] > 3600:
+                    del self.tasks[tid]
             dup = next((r for r in self.tasks.values() if r["state"] in _ACTIVE and (r["kind"], r["job"]) == (kind, job)), None)
             if dup:
                 return {"queued": True, "task": dup["id"], "duplicate": True}
@@ -389,6 +394,19 @@ class Server(ThreadingHTTPServer):
         return {"queued": True, "task": tid}
 
     progress = staticmethod(lambda task: _progress(task))
+
+    def enqueue_add(self, cfg, url, text, notify=False):
+        url, text = extract.validate(url, text)
+
+        def run(task):
+            jid = extract.add(self.conn, cfg, url, text)
+            if notify:
+                from .. import telegram
+                telegram.send(cfg, f"Added. /show {jid}")
+            return {"id": jid}
+
+        return self.enqueue(run, "add", "Add job: " + (urlparse(url or "").hostname or "pasted text"),
+                            "extract", cfg, url or hashlib.sha1(text.encode()).hexdigest()[:12])
 
     def enqueue_fetch(self, cfg):
         res = self.enqueue(lambda t: pipeline.run_daily(self.conn, cfg, progress=_progress(t)),
@@ -417,7 +435,8 @@ class Server(ThreadingHTTPServer):
         return {"ok": True, "state": rec["state"]}
 
     def recent_tasks(self):
-        recs = sorted(self.tasks.values(), key=lambda r: (r["state"] not in _ACTIVE, r["queued_at"]))
+        with self._lock:
+            recs = sorted(self.tasks.values(), key=lambda r: (r["state"] not in _ACTIVE, r["queued_at"]))
         active = [r for r in recs if r["state"] in _ACTIVE]
         done = [r for r in recs if r["state"] not in _ACTIVE and r.get("_t1") and time.monotonic() - r["_t1"] < _RECENT_S]
         return [_public(r) for r in active + done[-10:]]
@@ -425,9 +444,9 @@ class Server(ThreadingHTTPServer):
     def _worker(self):
         while True:
             tid = self.queue.get()
-            rec = self.tasks[tid]
             with self._lock:
-                if rec["state"] != "queued":
+                rec = self.tasks.get(tid)
+                if rec is None or rec["state"] != "queued":
                     continue
                 rec.update(state="running", started_at=_now(), _t0=time.monotonic())
             llm.set_cancel(rec["cancel"])
