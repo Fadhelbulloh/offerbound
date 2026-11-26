@@ -69,7 +69,8 @@ def _request(cfg_llm: dict, messages: list, max_tokens: int, temperature: float)
     key = cfg_llm["api_key"]
     r = requests.post(
         f"{cfg_llm['base_url'].rstrip('/')}/chat/completions",
-        json={"model": cfg_llm["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature},
+        json={"model": cfg_llm["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+              "stream": False},
         headers={"Authorization": f"Bearer {key}"},
         timeout=TIMEOUT,
     )
@@ -97,9 +98,25 @@ def complete_json(feature: str, prompt: str, system: str | None = None, max_toke
         raise BadOutput("model output is not a JSON object")
     return out
 
+def _friendly(e: Exception) -> str:
+    text = str(e)
+    if isinstance(e, requests.ConnectionError):
+        return "could not reach the server. Check the base URL and your internet connection."
+    if isinstance(e, requests.Timeout):
+        return "the server took too long to answer. Try again or use a faster model."
+    if isinstance(e, BadOutput):
+        return "the server answered, but not in the OpenAI chat format. Check that the base URL ends with /v1."
+    if text.startswith(("401", "403")):
+        return "the API key was rejected. Check the key."
+    if text.startswith("404"):
+        return "endpoint or model not found. Check the base URL and model name."
+    if text.startswith("429"):
+        return "rate limited or out of quota. Try again later."
+    return text[:200]
+
 def ping(cfg_llm: dict) -> tuple[bool, str]:
     try:
         _request(cfg_llm, _messages("ping", None), 1, 0)
         return True, "ok"
     except Exception as e:
-        return False, _redact(str(e)[:200], cfg_llm.get("api_key", ""))
+        return False, _redact(_friendly(e), cfg_llm.get("api_key", ""))

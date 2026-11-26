@@ -95,17 +95,25 @@ def test_ping(monkeypatch):
     assert llm.ping(c) == (True, "ok")
     assert seen["json"]["max_tokens"] == 1
     assert seen["json"]["model"] == "m"
+    assert seen["json"]["stream"] is False
 
     _stub(monkeypatch, 500, b"boom", reason="Server Error")
     ok, err = llm.ping(c)
     assert not ok and KEY not in err and "500" in err
+
+    _stub(monkeypatch, 401, f"bad {KEY}".encode(), reason="Unauthorized")
+    assert llm.ping(c) == (False, "the API key was rejected. Check the key.")
+
+    _stub(monkeypatch, body=b'data: {"choices":[{"delta":{}}]}\n\n')
+    ok, err = llm.ping(c)
+    assert not ok and "OpenAI chat format" in err and "data:" not in err
 
     def boom(url, **kw):
         raise requests.ConnectionError(f"dns fail {KEY}")
 
     monkeypatch.setattr(requests, "post", boom)
     ok, err = llm.ping(c)
-    assert not ok and KEY not in err
+    assert not ok and KEY not in err and "could not reach" in err
 
 def test_prompt_missing():
     with pytest.raises(FileNotFoundError):
