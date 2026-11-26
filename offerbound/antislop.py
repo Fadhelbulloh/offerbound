@@ -90,7 +90,7 @@ def check_patterns(text, cv_source=""):
             labels.add((section, label))
         elif section in {"PROJECTS", "SELECTED PROJECTS"} and line.startswith("### ") and re.match(r"[^,]+,\s+\S", label):
             labels.add((section, label))
-        elif section == "EDUCATION" and re.match(r"(?:Politeknik|Polytechnic|University|College)\s+", label):
+        elif section == "EDUCATION" and re.match(r"(?:Polytechnic|University|College)\s+", label):
             labels.add((section, label))
     section = ""
     for line in text.splitlines():
@@ -103,7 +103,7 @@ def check_patterns(text, cv_source=""):
         line = re.sub(r"\bhttps?://[^\s<>]+", "", line, flags=re.I)
         line = re.sub(r"(?<!\w)(?:ASP\.NET|\.NET|EF Core)\b", "", line)
         for match in re.finditer(r"\b[A-Z]{2,}(?:[ /]+[A-Z]{2,})*\b", line):
-            if any(word not in _ACRONYMS | _CURRENCIES | {"PIC", "QRIS", "PPOB", "GHCR", "OTP", "LINQ"}
+            if any(word not in _ACRONYMS | _CURRENCIES | {"PIC", "GHCR", "OTP", "LINQ"}
                    for word in re.split(r"[ /]+", match.group())):
                 found.append(Violation("PATTERN-CAPS", "all caps emphasis: " + match.group()))
     # ponytail: repeated inline emphasis is heuristic; tune only with reviewed examples.

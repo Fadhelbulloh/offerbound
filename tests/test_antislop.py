@@ -1,7 +1,7 @@
 from offerbound import antislop
 
 CV = """Backend Engineer with 6 years of experience.
-Worked at Sirclo from 2019 to 2022 on Go and Node.js services.
+Worked at Acme from 2019 to 2022 on Go and Node.js services.
 Reduced checkout latency by 40 percent. Managed a team of 4 engineers.
 Technologies: Go, Python, PostgreSQL, Kubernetes, gRPC.
 """
@@ -48,7 +48,7 @@ def test_patterns():
 
 def test_legitimate_prose_and_identifiers():
     for text in (
-        "I spent three years building payment services in Go at Sirclo. "
+        "I spent three years building payment services in Go at Acme. "
         "Your posting mentions gRPC and Kubernetes. I cut latency by 40 percent.",
         "I built REST API services over HTTP using SQL and AWS IAM.",
         "Node.js, C++, C#, PostgreSQL, gRPC, CI/CD, OAuth2 and S3.",
@@ -131,13 +131,13 @@ def test_structural_headings():
         assert antislop.check_patterns(text), text
 
 def test_source_identifier_contexts():
-    text = "Backend: .NET, ASP.NET, EF Core, LINQ, OTP.\nPIC for QRIS and PPOB integrations using GHCR and USD."
+    text = "Backend: .NET, ASP.NET, EF Core, LINQ, OTP.\nPIC for payment integrations using GHCR and USD."
     assert not antislop.check_patterns(text)
     for text in ("I am NET positive.", "EF delivered EXCEPTIONAL work."):
         assert antislop.check_patterns(text), text
-    source = "WORK EXPERIENCE\nCompany: ACME LABS\nBackend Engineer\nEDUCATION\nPoliteknik STMI Jakarta, Indonesia"
+    source = "WORK EXPERIENCE\nCompany: ACME LABS\nBackend Engineer\nEDUCATION\nExample University, Springfield"
     for text in ("WORK EXPERIENCE\nCompany: ACME LABS\nBackend Engineer",
-                 "EDUCATION\nPoliteknik STMI Jakarta, Indonesia"):
+                 "EDUCATION\nExample University, Springfield"):
         assert not antislop.check(text, source), text
     for text in ("Company: OTHER LABS", "I am ACME LABS and EXCEPTIONAL.",
                  "Company: ACME LABS MOVE FAST", "Here is a draft.\nCompany: ACME LABS"):
@@ -156,7 +156,7 @@ def test_combined_gate():
     text = "I am writing to express my interest\u2014I am passionate about seamless platforms for 500 clients."
     found = rules(antislop.check(text, CV))
     assert {"R-02", "R-16", "R-17", "PATTERN-OPENER"} <= found
-    good = "I spent six years on backend services in Go at Sirclo from 2019. I cut latency by 40 percent and led 4 engineers."
+    good = "I spent six years on backend services in Go at Acme from 2019. I cut latency by 40 percent and led 4 engineers."
     assert antislop.check(good, CV) == []
     for text in ("", " \n"):
         assert antislop.check(text, CV), "empty output must block"

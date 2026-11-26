@@ -27,12 +27,12 @@ def to_file(markdown_text: str, out_base: Path, kind: str) -> Path:
     out_base = Path(out_base)
     out_base.parent.mkdir(parents=True, exist_ok=True)
     html = to_html(markdown_text, kind)
+    pdf = out_base.with_suffix(".pdf")
     try:
-        wp = _import_weasyprint()
+        _import_weasyprint().HTML(string=html).write_pdf(str(pdf))
+        return pdf
     except (ImportError, OSError):
-        out = out_base.with_suffix(".html")
-        out.write_text(html, encoding="utf-8")
-        return out
-    out = out_base.with_suffix(".pdf")
-    wp.HTML(string=html).write_pdf(str(out))
+        pdf.unlink(missing_ok=True)
+    out = out_base.with_suffix(".html")
+    out.write_text(html, encoding="utf-8")
     return out

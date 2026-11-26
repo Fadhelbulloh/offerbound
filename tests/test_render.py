@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from offerbound import render
 
 def _raise(exc):
@@ -34,7 +36,7 @@ def test_pdf_when_weasyprint_works(monkeypatch, tmp_path):
 
         def write_pdf(self, path):
             written["path"] = path
-            open(path, "wb").write(b"%PDF")
+            Path(path).write_bytes(b"%PDF")
 
     class WP:
         pass
@@ -44,3 +46,21 @@ def test_pdf_when_weasyprint_works(monkeypatch, tmp_path):
     out = render.to_file("# Hi", tmp_path / "cv", "cv")
     assert out.suffix == ".pdf" and out.read_bytes() == b"%PDF"
     assert "<h1>Hi</h1>" in written["html"]
+
+def test_html_fallback_when_write_pdf_fails(monkeypatch, tmp_path):
+    class HTML:
+        def __init__(self, string):
+            pass
+
+        def write_pdf(self, path):
+            Path(path).write_bytes(b"%PDF partial")
+            raise OSError("font load failed")
+
+    class WP:
+        pass
+
+    WP.HTML = HTML
+    monkeypatch.setattr(render, "_import_weasyprint", lambda: WP)
+    out = render.to_file("# Hi", tmp_path / "cv", "cv")
+    assert out == tmp_path / "cv.html" and out.exists()
+    assert not (tmp_path / "cv.pdf").exists()
