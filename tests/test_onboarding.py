@@ -88,11 +88,51 @@ def test_step3_ping_ok_keeps_key_when_blank(srv, monkeypatch):
 def test_step4_pings_distinct_configs(srv, monkeypatch):
     seen = []
     monkeypatch.setattr(llm, "ping", lambda c: seen.append(c) or (True, "ok"))
-    r = post_form(srv, "/onboarding/4", {"rank_model": "small", "qa_model": "small"})
+    r = post_form(srv, "/onboarding/4", {"rank_mode": "model", "rank_model": "small", "qa_mode": "model", "qa_model": "small"})
     assert r.status == 302
     assert len(seen) == 2
     assert config.load()["llm"]["features"]["rank"] == {"model": "small"}
     assert config.load()["llm"]["features"]["tailor"] == {}
+
+
+def test_step4_modes(srv, cfg, monkeypatch):
+    monkeypatch.setattr(llm, "ping", lambda c: (True, "ok"))
+    cfg["llm"]["features"]["rank"] = {"base_url": "http://old/v1", "api_key": "k-old", "model": "old"}
+    config.save(cfg)
+    # same -> override cleared, even though stale field values are posted
+    r = post_form(srv, "/onboarding/4", {"rank_mode": "same", "rank_model": "ignored", "rank_base_url": "http://ignored/v1"})
+    assert r.status == 302 and config.load()["llm"]["features"]["rank"] == {}
+    # same provider, different model -> only model stored
+    r = post_form(srv, "/onboarding/4", {"tailor_mode": "model", "tailor_model": "big", "tailor_base_url": "http://x/v1", "tailor_api_key": "zz"})
+    assert r.status == 302 and config.load()["llm"]["features"]["tailor"] == {"model": "big"}
+    # custom -> all three
+    r = post_form(srv, "/onboarding/4", {"qa_mode": "custom", "qa_model": "q", "qa_base_url": "http://q/v1", "qa_api_key": "k-q"})
+    assert r.status == 302 and config.load()["llm"]["features"]["qa"] == {"base_url": "http://q/v1", "api_key": "k-q", "model": "q"}
+    # custom with blank key keeps stored key
+    r = post_form(srv, "/onboarding/4", {"qa_mode": "custom", "qa_model": "q2", "qa_base_url": "http://q/v1", "qa_api_key": ""})
+    assert r.status == 302 and config.load()["llm"]["features"]["qa"]["api_key"] == "k-q"
+    # model required for non-same modes; failed ping reported per feature
+    r = post_form(srv, "/onboarding/4", {"qa_mode": "model", "qa_model": ""})
+    assert r.status == 200 and "qa: model name is required" in r.body
+    monkeypatch.setattr(llm, "ping", lambda c: (c.get("model") != "bad", "nope"))
+    r = post_form(srv, "/onboarding/4", {"rank_mode": "model", "rank_model": "bad"})
+    assert r.status == 200 and "rank: Connection failed: nope" in r.body
+
+
+def test_step4_render_cards(srv, cfg):
+    body = get(srv, "/onboarding/4").body
+    assert "<details" not in body and "advanced-overrides" not in body
+    for f, (title, purpose, load) in onboarding._FEATURE_CARDS.items():
+        assert title in body and purpose in body and load in body
+        assert f'name="{f}_mode" value="same" checked' in body
+    assert "Use the same connection as step 3 (m at llm.test)" in body
+    assert "sk-secret" not in body
+    cfg["llm"]["features"]["tailor"] = {"model": "big"}
+    cfg["llm"]["features"]["qa"] = {"base_url": "http://q/v1", "api_key": "k-q", "model": "q"}
+    config.save(cfg)
+    body = get(srv, "/onboarding/4").body
+    assert 'name="tailor_mode" value="model" checked' in body
+    assert 'name="qa_mode" value="custom" checked' in body and "k-q" not in body
 
 
 def test_hand_broken_config_recovers(srv):
@@ -332,9 +372,9 @@ def test_onboarding_ux_focused_mode_presets_and_notices(srv, cfg, monkeypatch):
         assert preset in r3.body
     assert "data-preset-url=" in r3.body
 
-    # Step 4 wraps per-feature fields in collapsible advanced disclosure
+    # Step 4 shows one card per feature with a default "same connection" choice
     r4 = get(srv, "/onboarding/4")
-    assert "advanced-overrides" in r4.body and "<details" in r4.body
+    assert r4.body.count('class="feature-card"') == 4 and "<details" not in r4.body
 
     # Step 6 test success renders .notice-ok, test failure renders .error
     class T:

@@ -1,6 +1,7 @@
 import io
 import re
 from datetime import datetime
+from urllib.parse import urlparse
 
 from .. import config, db, filters, llm, paths, pipeline, render, sources, watch
 from .pages import _a, _e, layout
@@ -318,32 +319,71 @@ def llm_save(cfg, form):
     return [] if ok else [f"Connection failed: {msg}"]
 
 
+_FEATURE_CARDS = {
+    "extract": ("Job extraction",
+                "Reads a pasted job post or URL and turns it into structured fields. Runs once per job you add manually "
+                "(and for \"Clean up with AI\" on your CV).",
+                "Load: light. One call, short output."),
+    "rank": ("Job ranking",
+             "Scores every new job against your CV. Runs automatically on each daily fetch, once per new job.",
+             "Load: heaviest by volume. Many calls per day, up to 200 per fetch. A cheaper, faster model is a good fit."),
+    "tailor": ("CV and cover letter tailoring",
+               "Writes a tailored CV and cover letter for one job. Runs only when you click Tailor.",
+               "Load: heavy per call. Long output, two documents, up to 2 attempts each. A stronger model gives better writing."),
+    "qa": ("Application answers",
+           "Answers application form questions and drafts an email. Runs only when you ask.",
+           "Load: medium per call. Up to 3 calls: answers, salary estimate, email."),
+}
+_MODES = ("same", "model", "custom")
+
+
+def _mode_of(over):
+    return "custom" if over.get("base_url") or over.get("api_key") else "model" if over.get("model") else "same"
+
+
 def models_render(cfg, form):
-    feats = cfg["llm"]["features"]
-    has_override = any(feats.get(f) for f in config.FEATURES) or any(
-        form and any(form.get(f"{f}_{k}") for k in ("base_url", "model", "api_key")) for f in config.FEATURES
-    )
-    open_attr = " open" if has_override else ""
-    groups = "".join(
-        f"<fieldset><legend>{_e(f)}</legend>{_llm_fields(f + '_', feats.get(f, {}), form, f)}</fieldset>"
-        for f in config.FEATURES
-    )
-    return (
-        "<p>Every task uses your Default LLM automatically. Most users can click <strong>Save and continue</strong> right away.</p>"
-        f'<details class="disclosure advanced-overrides"{open_attr}>'
-        "<summary>Advanced per-feature model overrides (optional)</summary>"
-        f"<p class=\"meta\">Leave blank to inherit Default. Useful if you want a cheaper model for rank and a stronger model for tailor.</p>{groups}</details>"
-    )
+    feats, d = cfg["llm"]["features"], cfg["llm"]["default"]
+    host = urlparse(d.get("base_url") or "").hostname or "unknown host"
+    same = f"Use the same connection as step 3 ({d.get('model') or 'no model'} at {host})"
+    labels = (same, "Same provider, different model", "Use a different model or provider")
+
+    def radio(f, mode, label, cur):
+        return (f'<label class="check"><input type="radio" name="{f}_mode" value="{mode}"'
+                f'{" checked" if mode == cur else ""}> <span>{_e(label)}</span></label>')
+
+    def card(f):
+        title, purpose, load = _FEATURE_CARDS[f]
+        cur = _val(form, f"{f}_mode", _mode_of(feats.get(f, {})))
+        fields = _llm_fields(f + "_", feats.get(f, {}), form, title)
+        return (f'<fieldset class="feature-card"><legend>{_e(title)}</legend><p>{_e(purpose)}</p>'
+                f'<p class="meta">{_e(load)}</p>{"".join(radio(f, m, l, cur) for m, l in zip(_MODES, labels))}'
+                f'<div class="override-fields">{fields}</div></fieldset>')
+
+    return ("<p>Each feature uses your step 3 connection unless you pick something else here. "
+            "Most users can click <strong>Save and continue</strong> right away.</p>"
+            + "".join(card(f) for f in config.FEATURES))
 
 
 def models_save(cfg, form):
     feats = cfg["llm"]["features"]
+    errors = []
     for f in config.FEATURES:
-        cur = feats.get(f, {})
-        new = {k: form.get(f"{f}_{k}", "").strip() for k in ("base_url", "model")}
-        new["api_key"] = form.get(f"{f}_api_key", "").strip() or cur.get("api_key", "")
-        feats[f] = {k: v for k, v in new.items() if v}
-    errors, seen = [], set()
+        cur, mode = feats.get(f, {}), form.get(f"{f}_mode", "same")
+        model = form.get(f"{f}_model", "").strip()
+        if mode == "same":
+            feats[f] = {}
+            continue
+        if not model:
+            errors.append(f"{f}: model name is required.")
+            continue
+        feats[f] = {"model": model}
+        if mode == "custom":
+            feats[f].update(base_url=form.get(f"{f}_base_url", "").strip(),
+                            api_key=form.get(f"{f}_api_key", "").strip() or cur.get("api_key", ""))
+            feats[f] = {k: v for k, v in feats[f].items() if v}
+    if errors:
+        return errors
+    seen = set()
     for f in config.FEATURES:
         eff = config.llm_for(cfg, f)
         key = tuple(sorted(eff.items()))

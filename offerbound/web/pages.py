@@ -549,7 +549,7 @@ def settings(cfg, token=""):
         f'<h2>Setup Wizard Steps</h2><ol class="steps">{steps}</ol>'
         f'<div class="settings-grid">{profile_card}{prefs_card}</div>'
         '<div class="toolbar-row"><h2>LLM Connections</h2>'
-        '<div class="actions"><a href="/onboarding/3">Edit Default LLM</a><a href="/onboarding/4">Edit Overrides</a></div></div>'
+        '<div class="actions"><a href="/onboarding/3">Edit Default LLM</a><a href="/onboarding/4">Edit Models per Feature</a></div></div>'
         '<table class="resp-table"><thead><tr><th>Scope</th><th>Base URL</th><th>Model</th><th>API Key</th></tr></thead>'
         f'<tbody>{_masked_llm(cfg)}</tbody></table>'
     )

@@ -245,6 +245,14 @@ textarea::placeholder, input::placeholder { color: var(--text-muted); opacity: .
 .steps a[aria-current="step"] { background: var(--surface-raised); border-color: var(--accent); color: var(--text); font-weight: 700; }
 .steps a.is-done { border-color: var(--ok-border); color: var(--ok-text); }
 
+.feature-card { background: var(--surface); }
+.feature-card > p { margin: 0; font-size: .9rem; }
+.feature-card label.check { min-height: 40px; }
+.feature-card label.check input[type="radio"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+.override-fields { display: flex; flex-direction: column; gap: .5rem; width: 100%; padding-left: .5rem; border-left: 2px solid var(--border-strong); }
+.feature-card:has(input[value="same"]:checked) .override-fields { display: none; }
+.feature-card:has(input[value="model"]:checked) .override-fields label:not(:last-child) { display: none; }
+
 .preset-bar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin-bottom: .35rem; width: 100%; }
 .preset-bar .meta { width: 100%; margin-bottom: .1rem; }
 
