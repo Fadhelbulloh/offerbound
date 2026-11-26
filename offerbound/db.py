@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id DESC);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 """
+_MIGRATIONS = {"2": "ALTER TABLE jobs ADD COLUMN rank_attempts INTEGER NOT NULL DEFAULT 0"}
+MAX_RANK_ATTEMPTS = 2
 
 
 def _now():
@@ -69,6 +71,11 @@ def connect():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    for version, sql in _MIGRATIONS.items():
+        if int(get_meta(conn, "schema_version")) < int(version):
+            with conn:
+                conn.execute(sql)
+                conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (version,))
     return conn
 
 
@@ -134,7 +141,7 @@ def set_rank(conn, job_id, score, reason, lane, eligibility, evidence):
 
 def set_rank_error(conn, job_id, error):
     with _lock, conn:
-        conn.execute("UPDATE jobs SET rank_error = ? WHERE id = ?", (error, job_id))
+        conn.execute("UPDATE jobs SET rank_error = ?, rank_attempts = rank_attempts + 1 WHERE id = ?", (error, job_id))
 
 
 def set_status(conn, job_id, status):
@@ -184,7 +191,8 @@ def list_jobs(conn, since_hours, min_score, statuses, exclude_ineligible, limit=
 
 def pending_rank(conn, limit=200):
     return conn.execute(
-        "SELECT * FROM jobs WHERE score IS NULL ORDER BY first_seen DESC LIMIT ?", (limit,)
+        "SELECT * FROM jobs WHERE score IS NULL AND rank_attempts < ? ORDER BY first_seen DESC LIMIT ?",
+        (MAX_RANK_ATTEMPTS, limit),
     ).fetchall()
 
 

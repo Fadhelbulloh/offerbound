@@ -70,8 +70,8 @@ def parse(payload):
     return score, reason, lane, eligibility, evidence if eligibility else None
 
 
-def rank_pending(conn, cfg, limit=200, progress=None):
-    pending = db.pending_rank(conn, limit)
+def rank_pending(conn, cfg, limit=None, progress=None):
+    pending = db.pending_rank(conn, limit or cfg["preferences"].get("max_rank_per_run", 100))
     if not pending:
         return 0
     cv, profile, prefs = cv_text(), cfg["profile"], cfg["preferences"]

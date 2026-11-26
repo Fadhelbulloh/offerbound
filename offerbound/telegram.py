@@ -69,7 +69,7 @@ def _line(job):
     return f"#{job['id']} [{job['score'] if job['score'] is not None else '-'}] {job['company']}: {job['title']}"
 
 
-def _handle(conn, cfg, cmd, arg):
+def _handle(conn, cfg, cmd, arg, server=None):
     if cmd == "help":
         return HELP
     if cmd == "list":
@@ -101,29 +101,50 @@ def _handle(conn, cfg, cmd, arg):
             return f"Usage: /note {job_id} <text>"
         db.add_note(conn, job_id, rest)
         return f"Noted on {job['company']}."
+    caption = f"{job['title']} at {job['company']}"
     if cmd == "qa":
         if not rest:
             return f"Usage: /qa {job_id} then paste the questions on the following lines."
-        result = qa.run(conn, cfg, job_id, rest)
-        return f"{len(result['answers'])} answers ready.\n{result['path']}"
+
+        def run_qa(task=None):
+            result = qa.run(conn, cfg, job_id, rest)
+            if task is not None:
+                send(cfg, f"{len(result['answers'])} answers ready. {caption}", file=result["path"])
+            return result
+
+        if server is None:
+            result = run_qa()
+            return f"{len(result['answers'])} answers ready.\n{result['path']}"
+        return _queued(server.enqueue(run_qa, "qa", "Answer questions for " + caption, "qa", cfg, job_id), "Q&A")
     if cmd == "tailor":
-        result = tailor.tailor(conn, cfg, job_id)
-        caption = f"{job['title']} at {job['company']}"
-        send(cfg, "CV. " + caption, file=result["cv"])
-        send(cfg, "Cover letter. " + caption, file=result["cover"])
-        lines = [str(result["cv"]), str(result["cover"]), *result.get("violations", [])]
-        return "\n".join(lines)
+        def run_tailor(task=None):
+            result = tailor.tailor(conn, cfg, job_id)
+            send(cfg, "CV. " + caption, file=result["cv"])
+            send(cfg, "Cover letter. " + caption, file=result["cover"])
+            if task is not None and result.get("violations"):
+                send(cfg, "Style warnings:\n" + "\n".join(result["violations"]))
+            return result
+
+        if server is None:
+            result = run_tailor()
+            lines = [str(result["cv"]), str(result["cover"]), *result.get("violations", [])]
+            return "\n".join(lines)
+        return _queued(server.enqueue(run_tailor, "tailor", "Tailor CV for " + caption, "tailor", cfg, job_id), "Tailoring")
     return HELP
 
 
-def handle(conn, cfg, cmd, arg):
+def _queued(res, what):
+    return f"{what} already in progress; wait for it to finish." if res.get("duplicate") else f"{what} queued. Files arrive here when ready."
+
+
+def handle(conn, cfg, cmd, arg, server=None):
     try:
-        return _handle(conn, cfg, cmd, arg)
+        return _handle(conn, cfg, cmd, arg, server)
     except Exception as exc:
         return f"Error: {type(exc).__name__}"
 
 
-def poll_forever(conn, cfg_getter, stop):
+def poll_forever(conn, cfg_getter, stop, server=None):
     offset = None
     while not stop.is_set():
         cfg = cfg_getter()
@@ -142,6 +163,6 @@ def poll_forever(conn, cfg_getter, stop):
                 msg = upd.get("message") or upd.get("edited_message") or {}
                 if str((msg.get("chat") or {}).get("id")) != str(tg["chat_id"]):
                     continue
-                send(cfg, handle(conn, cfg, *parse_command(msg.get("text"))))
+                send(cfg, handle(conn, cfg, *parse_command(msg.get("text")), server=server))
         except Exception:
             time.sleep(5)

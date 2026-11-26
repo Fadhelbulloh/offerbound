@@ -51,6 +51,23 @@ def test_tick_runs_daily_and_weekly(monkeypatch):
     assert calls == []
 
 
+def test_tick_uses_server_queue(monkeypatch):
+    _done_cfg()
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
+    monkeypatch.setattr(sponsors, "refresh", lambda: None)
+
+    class Srv:
+        calls = []
+
+        def enqueue(self, fn, kind, label, feature, cfg):
+            self.calls.append(kind)
+            return {"queued": True, "task": "x"}
+
+    conn = db.connect()
+    scheduler.tick(conn, 8787, now=dt("2026-11-26 07:05"), server=Srv())
+    assert Srv.calls == ["fetch"] and db.get_meta(conn, "last_daily") is None
+
+
 def test_tick_skips_when_onboarding_incomplete(monkeypatch):
     monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
     conn = db.connect()
@@ -58,13 +75,16 @@ def test_tick_skips_when_onboarding_incomplete(monkeypatch):
     assert db.get_meta(conn, "last_daily") is None
 
 
-def test_tick_swallows_errors(monkeypatch):
+def test_tick_swallows_errors_and_does_not_retry_every_minute(monkeypatch):
     _done_cfg()
-    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: 1 / 0)
+    calls = []
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: calls.append(1) or 1 / 0)
     monkeypatch.setattr(sponsors, "refresh", lambda: None)
     conn = db.connect()
     scheduler.tick(conn, 8787, now=dt("2026-11-26 07:05"))
-    assert db.get_meta(conn, "last_daily") is None
+    assert db.get_meta(conn, "last_daily") == dt("2026-11-26 07:05").isoformat()
+    scheduler.tick(conn, 8787, now=dt("2026-11-26 07:06"))
+    assert calls == [1]
 
 def test_tick_skips_daily_after_onboarding_stamp(monkeypatch):
     _done_cfg()

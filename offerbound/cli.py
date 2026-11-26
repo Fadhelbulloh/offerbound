@@ -45,9 +45,9 @@ def _serve(port, no_browser):
         return 1
     _logging()
     stop = threading.Event()
-    scheduler.start(srv.conn, port, stop)
+    scheduler.start(srv.conn, port, stop, server=srv)
     if config.load()["telegram"].get("enabled"):
-        threading.Thread(target=telegram.poll_forever, args=(srv.conn, config.load, stop), daemon=True).start()
+        threading.Thread(target=telegram.poll_forever, args=(srv.conn, config.load, stop, srv), daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
     print(url)
     if not no_browser:

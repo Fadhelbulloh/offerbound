@@ -85,6 +85,31 @@ def test_step3_ping_ok_keeps_key_when_blank(srv, monkeypatch):
     assert seen == [d] and _done() == [3]
 
 
+def test_ping_only_when_connection_changed(srv, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "ping", lambda c: seen.append(c["model"]) or (c["model"] != "bad", "nope"))
+    form = {"base_url": "http://y/v1", "api_key": "", "model": "m2"}
+    assert post_form(srv, "/onboarding/3", form).status == 302
+    assert post_form(srv, "/onboarding/3", form).status == 302
+    assert seen == ["m2"]
+    assert "sk-secret" not in json.dumps(config.load()["onboarding"]["pinged"])
+    # step 4 "same" uses the verified connection: no ping; a new model is pinged; a failed ping is retried next save
+    assert post_form(srv, "/onboarding/4", {}).status == 302 and seen == ["m2"]
+    assert post_form(srv, "/onboarding/4", {"rank_mode": "model", "rank_model": "bad"}).status == 200
+    assert post_form(srv, "/onboarding/4", {"rank_mode": "model", "rank_model": "bad"}).status == 200
+    assert seen == ["m2", "bad", "bad"]
+    assert post_form(srv, "/onboarding/3", {**form, "model": "m3"}).status == 302 and seen[-1] == "m3"
+
+
+def test_step2_max_rank_per_run(srv):
+    base = {"roles": "", "keywords": "", "min_score": "70", "daily_fetch": "07:00"}
+    assert "max_rank_per_run" in get(srv, "/onboarding/2").body and "tokens" in get(srv, "/onboarding/2").body
+    assert post_form(srv, "/onboarding/2", {**base, "max_rank_per_run": "25"}).status == 302
+    assert config.load()["preferences"]["max_rank_per_run"] == 25
+    r = post_form(srv, "/onboarding/2", {**base, "max_rank_per_run": "0"})
+    assert r.status == 200 and "1-1000" in r.body and config.load()["preferences"]["max_rank_per_run"] == 25
+
+
 def test_step4_pings_distinct_configs(srv, monkeypatch):
     seen = []
     monkeypatch.setattr(llm, "ping", lambda c: seen.append(c) or (True, "ok"))
@@ -247,7 +272,7 @@ def test_step2_preferences(srv):
                                          "keywords": "go", "min_score": "70", "daily_fetch": "07:00"})
     assert r.status == 302
     p = config.load()["preferences"]
-    assert p == {"countries": ["germany", "netherlands"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70}
+    assert p == {"countries": ["germany", "netherlands"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70, "max_rank_per_run": 100}
 
 
 def test_step5_sources_and_watch(srv, httpd, monkeypatch):

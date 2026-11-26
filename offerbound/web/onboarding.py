@@ -263,6 +263,9 @@ def prefs_render(cfg, form):
         + _inp("daily_fetch", "Daily background fetch time (24h HH:MM)", v("daily_fetch", cfg["schedule"]["daily_fetch"]),
                hint="Local machine time, for example 07:00.", placeholder="07:00…", autocomplete="off")
         + "</div>"
+        + _inp("max_rank_per_run", "Max jobs ranked per fetch", v("max_rank_per_run", p["max_rank_per_run"]), "number",
+               "Each ranked job is one LLM call with your CV plus the posting (roughly 3k tokens). 100 jobs is about 300k tokens per fetch.",
+               "100…", "off")
     )
 
 
@@ -270,6 +273,9 @@ def prefs_save(cfg, form):
     score = (form.get("min_score") or "").strip()
     if not score.isdigit() or int(score) > 100:
         return ["Minimum score must be 0-100."]
+    cap = str(form.get("max_rank_per_run", cfg["preferences"]["max_rank_per_run"])).strip()
+    if not cap.isdigit() or not 1 <= int(cap) <= 1000:
+        return ["Max jobs ranked per fetch must be 1-1000."]
     at = (form.get("daily_fetch") or "").strip()
     m = re.fullmatch(r"(\d{2}):(\d{2})", at)
     if not m or int(m[1]) > 23 or int(m[2]) > 59:
@@ -279,7 +285,8 @@ def prefs_save(cfg, form):
         return errors
     cfg["schedule"]["daily_fetch"] = at
     cfg["preferences"].update(countries=countries, lanes=[k for k, _, _ in _LANES if f"lane_{k}" in form],
-                              roles=_csv(form.get("roles")), keywords=_csv(form.get("keywords")), min_score=int(score))
+                              roles=_csv(form.get("roles")), keywords=_csv(form.get("keywords")), min_score=int(score),
+                              max_rank_per_run=int(cap))
     return []
 
 
@@ -315,8 +322,20 @@ def llm_save(cfg, form):
              api_key=form.get("api_key", "").strip() or d["api_key"])
     if not d["base_url"] or not d["model"]:
         return ["Base URL and model are required."]
-    ok, msg = llm.ping(d)
+    ok, msg = _ping_once(cfg, d)
     return [] if ok else [f"Connection failed: {msg}"]
+
+
+def _ping_once(cfg, cfg_llm):
+    """Ping only connections not already verified; a success is remembered by hash (no key stored)."""
+    pinged = cfg["onboarding"].setdefault("pinged", [])
+    h = config.conn_hash(cfg_llm)
+    if h in pinged:
+        return True, "ok"
+    ok, msg = llm.ping(cfg_llm)
+    if ok:
+        pinged.append(h)
+    return ok, msg
 
 
 _FEATURE_CARDS = {
@@ -390,7 +409,7 @@ def models_save(cfg, form):
         if key in seen:
             continue
         seen.add(key)
-        ok, msg = llm.ping(eff)
+        ok, msg = _ping_once(cfg, eff)
         if not ok:
             errors.append(f"{f}: Connection failed: {msg}")
     return errors

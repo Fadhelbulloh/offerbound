@@ -102,6 +102,23 @@ def test_bad_llm_output_sets_error(conn, monkeypatch):
     assert db.get_job(conn, good["id"])["score"] == 55
 
 
+def test_rank_pending_respects_cap_and_retry_limit(conn, monkeypatch):
+    for i in range(3):
+        _row(conn, title=f"Role {i}")
+    calls = []
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **k: calls.append(1) or (_ for _ in ()).throw(llm.BadOutput("x")))
+    cfg = _cfg()
+    cfg["preferences"]["max_rank_per_run"] = 2
+    seen = []
+    assert rank.rank_pending(conn, cfg, progress=seen.append) == 0 and len(calls) == 2
+    assert seen == ["ranked 0/2", "ranked 1/2", "ranked 2/2"]
+    totals = []
+    for _ in range(4):
+        rank.rank_pending(conn, cfg)
+        totals.append(len(calls))
+    assert totals == [4, 5, 6, 6]  # 3 jobs x MAX_RANK_ATTEMPTS, then nothing
+
+
 def test_rank_pending_handles_parse_error(conn, monkeypatch):
     row = _row(conn)
     monkeypatch.setattr(llm, "complete_json", lambda *a, **k: {"reason": "no score"})

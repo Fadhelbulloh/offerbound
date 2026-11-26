@@ -208,6 +208,25 @@ def test_tasks_endpoint_shape_no_secrets(srv, cfg, ranked_job, monkeypatch):
     assert "fn" not in one and one["state"] == "done"
 
 
+def test_duplicate_enqueue_returns_existing_task(srv, httpd, ranked_job, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(tailor, "tailor", lambda conn, c, jid: gate.wait(5) or {"cv": "x", "cover": "y"})
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg, **kw: pipeline.FetchResult())
+    a = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    b = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    assert b == {"queued": True, "task": a["task"], "duplicate": True}
+    f1 = json.loads(post(srv, "/api/fetch", {}, token=srv[2]).body)
+    f2 = json.loads(post(srv, "/api/fetch", {}, token=srv[2]).body)
+    assert f2["duplicate"] is True and f2["task"] == f1["task"]
+    assert httpd.enqueue_fetch(config.load())["duplicate"] is True  # onboarding finish / scheduler share the guard
+    assert len([t for t in httpd.tasks.values()]) == 2
+    gate.set()
+    _poll(srv, a["task"])
+    _poll(srv, f1["task"])
+    c = json.loads(post(srv, "/api/tailor", {"id": ranked_job}, token=srv[2]).body)
+    assert "duplicate" not in c and c["task"] != a["task"]
+
+
 def test_task_bar_on_every_page(srv, cfg):
     for path in ("/", "/settings", "/onboarding/4"):
         body = get(srv, path).body

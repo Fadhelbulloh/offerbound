@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from offerbound import db, normalize
+from offerbound import db, normalize, paths
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_connect_sets_up(conn):
     assert isinstance(conn, sqlite3.Connection)
     assert conn.row_factory is sqlite3.Row
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert db.get_meta(conn, "schema_version") == "1"
+    assert db.get_meta(conn, "schema_version") == "2"
     assert db.get_meta(conn, "missing") is None
     db.set_meta(conn, "k", "v")
     db.set_meta(conn, "k", "v2")
@@ -95,6 +95,26 @@ def test_rank_and_error(conn):
     assert row["eligibility"] == "eligible" and row["evidence"] == "says EU ok"
     assert row["rank_error"] is None
     assert db.pending_rank(conn) == []
+
+
+def test_rank_retry_cap(conn):
+    jid, _ = db.upsert_job(conn, make_job())
+    for _ in range(db.MAX_RANK_ATTEMPTS):
+        assert [r["id"] for r in db.pending_rank(conn)] == [jid]
+        db.set_rank_error(conn, jid, "boom")
+    assert db.get_job(conn, jid)["rank_attempts"] == db.MAX_RANK_ATTEMPTS
+    assert db.pending_rank(conn) == []
+
+
+def test_migration_from_v1():
+    raw = sqlite3.connect(paths.file("offerbound.db"))
+    raw.executescript(db._SCHEMA)
+    raw.close()
+    conn = db.connect()
+    assert db.get_meta(conn, "schema_version") == "2"
+    assert "rank_attempts" in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
+    conn.close()
+    assert db.get_meta(db.connect(), "schema_version") == "2"
 
 
 def test_add_note_appends(conn):

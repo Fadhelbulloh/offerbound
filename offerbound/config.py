@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import os
 import tempfile
@@ -28,6 +29,7 @@ DEFAULTS = {
         "roles": [],
         "keywords": [],
         "min_score": 60,
+        "max_rank_per_run": 100,
     },
     "llm": {
         "default": {"base_url": "", "api_key": "", "model": ""},
@@ -37,7 +39,7 @@ DEFAULTS = {
     "telegram": {"enabled": False, "bot_token": "", "chat_id": ""},
     "schedule": {"daily_fetch": "07:00"},
     "browser": {"enabled": False},
-    "onboarding": {"done_steps": []},
+    "onboarding": {"done_steps": [], "pinged": []},
 }
 
 
@@ -85,6 +87,12 @@ def llm_for(cfg: dict, feature: str) -> dict:
 def first_incomplete_step(cfg: dict) -> int | None:
     done = set(cfg["onboarding"]["done_steps"])
     return next((s for s in range(1, ONBOARDING_STEPS + 1) if s not in done), None)
+
+
+def conn_hash(cfg_llm: dict) -> str:
+    """Fingerprint of a connection (never the raw key) so a successful ping is not repeated on every re-save."""
+    raw = "|".join((cfg_llm.get("base_url", ""), cfg_llm.get("model", ""), mask(cfg_llm.get("api_key", ""))))
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def mask(secret: str) -> str:

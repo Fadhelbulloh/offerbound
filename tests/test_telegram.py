@@ -111,6 +111,29 @@ def test_qa(conn, monkeypatch, tmp_path):
     assert "Usage" in telegram.handle(conn, CFG, "qa", "1")
 
 
+class _Srv:
+    def __init__(self):
+        self.calls = []
+
+    def enqueue(self, fn, kind, label, feature, cfg, job):
+        self.calls.append((kind, label, feature, job))
+        dup = any(c[0] == kind and c[3] == job for c in self.calls[:-1])
+        return {"queued": True, "task": "t1", **({"duplicate": True} if dup else {})}
+
+
+def test_tailor_and_qa_use_server_queue(conn, monkeypatch):
+    ran = []
+    monkeypatch.setattr(telegram.tailor, "tailor", lambda *a: ran.append("tailor"))
+    monkeypatch.setattr(telegram.qa, "run", lambda *a: ran.append("qa"))
+    srv = _Srv()
+    assert "queued" in telegram.handle(conn, CFG, "tailor", "1", server=srv)
+    assert "already in progress" in telegram.handle(conn, CFG, "tailor", "1", server=srv)
+    assert "queued" in telegram.handle(conn, CFG, "qa", "1\nWhy us?", server=srv)
+    assert [c[:1] + c[2:] for c in srv.calls] == [("tailor", "tailor", 1), ("tailor", "tailor", 1), ("qa", "qa", 1)]
+    assert srv.calls[0][1] == "Tailor CV for Backend Engineer at Acme"
+    assert ran == []
+
+
 def test_add(conn, monkeypatch):
     monkeypatch.setattr(telegram.extract, "add", lambda c, cfg, url, text: 7)
     assert "/show 7" in telegram.handle(conn, CFG, "add", "https://a.example/j")
@@ -189,7 +212,7 @@ def test_foreign_chat_ignored(conn, monkeypatch):
 
     monkeypatch.setattr(requests, "get", fake_get)
     monkeypatch.setattr(requests, "post", lambda url, **kw: posts.append((url, kw)) or _resp())
-    monkeypatch.setattr(telegram, "handle", lambda c, cfg, cmd, arg: handled.append(cmd) or "reply")
+    monkeypatch.setattr(telegram, "handle", lambda c, cfg, cmd, arg, server=None: handled.append(cmd) or "reply")
     telegram.poll_forever(conn, lambda: CFG, stop)
     assert handled == ["help"]
     assert len(posts) == 1 and posts[0][1]["data"]["chat_id"] == "555"

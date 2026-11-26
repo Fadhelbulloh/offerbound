@@ -369,17 +369,26 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
     def enqueue(self, fn, kind="task", label="", feature=None, cfg=None, job=None):
-        """fn(task) runs on the worker thread; task["progress"] may be updated by fn."""
-        tid = secrets.token_hex(4)
-        eff = config.llm_for(cfg, feature) if cfg and feature else {}
-        self.tasks[tid] = {
-            "id": tid, "kind": kind, "label": label, "feature": feature, "job": job,
-            "model": eff.get("model"), "host": urlparse(eff.get("base_url") or "").hostname,
-            "state": "queued", "progress": None, "queued_at": _now(), "started_at": None, "finished_at": None,
-            "fn": fn, "cancel": threading.Event(),
-        }
+        """fn(task) runs on the worker thread; task["progress"] may be updated by fn.
+
+        One active task per (kind, job): a repeat click returns the existing id with duplicate=True.
+        """
+        with self._lock:
+            dup = next((r for r in self.tasks.values() if r["state"] in _ACTIVE and (r["kind"], r["job"]) == (kind, job)), None)
+            if dup:
+                return {"queued": True, "task": dup["id"], "duplicate": True}
+            tid = secrets.token_hex(4)
+            eff = config.llm_for(cfg, feature) if cfg and feature else {}
+            self.tasks[tid] = {
+                "id": tid, "kind": kind, "label": label, "feature": feature, "job": job,
+                "model": eff.get("model"), "host": urlparse(eff.get("base_url") or "").hostname,
+                "state": "queued", "progress": None, "queued_at": _now(), "started_at": None, "finished_at": None,
+                "fn": fn, "cancel": threading.Event(),
+            }
         self.queue.put(tid)
         return {"queued": True, "task": tid}
+
+    progress = staticmethod(lambda task: _progress(task))
 
     def enqueue_fetch(self, cfg):
         res = self.enqueue(lambda t: pipeline.run_daily(self.conn, cfg, progress=_progress(t)),
@@ -401,7 +410,7 @@ class Server(ThreadingHTTPServer):
             raise HttpError(404, "no such task")
         with self._lock:
             if rec["state"] == "queued":
-                rec.update(state="cancelled", finished_at=_now())
+                rec.update(state="cancelled", finished_at=_now(), _t1=time.monotonic())
             elif rec["state"] == "running":
                 rec["cancel"].set()
                 rec["progress"] = "stopping after the current call"
