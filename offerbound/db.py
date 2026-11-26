@@ -1,9 +1,11 @@
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 from . import paths
 
+_lock = threading.Lock()
 STATUSES = ("new", "shortlist", "applied", "screening", "rejected", "offer")
 
 _SCHEMA = """
@@ -66,7 +68,6 @@ def connect():
     conn = sqlite3.connect(paths.file("offerbound.db"), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(_SCHEMA)
     return conn
 
@@ -77,7 +78,7 @@ def get_meta(conn, key):
 
 
 def set_meta(conn, key, value):
-    with conn:
+    with _lock, conn:
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, str(value)),
@@ -98,7 +99,7 @@ def _salary_text(job):
 
 def upsert_job(conn, job):
     now = _now()
-    with conn:
+    with _lock, conn:
         existing = conn.execute("SELECT id FROM jobs WHERE fingerprint = ?", (job.fingerprint,)).fetchone()
         if existing:
             conn.execute(
@@ -122,7 +123,7 @@ def upsert_job(conn, job):
 
 
 def set_rank(conn, job_id, score, reason, lane, eligibility, evidence):
-    with conn:
+    with _lock, conn:
         conn.execute(
             "UPDATE jobs SET score = ?, reason = ?, lane = COALESCE(lane, ?), eligibility = COALESCE(eligibility, ?),"
             " evidence = CASE WHEN eligibility IS NULL THEN ? ELSE evidence END, rank_error = NULL WHERE id = ?",
@@ -131,14 +132,14 @@ def set_rank(conn, job_id, score, reason, lane, eligibility, evidence):
 
 
 def set_rank_error(conn, job_id, error):
-    with conn:
+    with _lock, conn:
         conn.execute("UPDATE jobs SET rank_error = ? WHERE id = ?", (error, job_id))
 
 
 def set_status(conn, job_id, status):
     if status not in STATUSES:
         raise ValueError("invalid status: " + str(status))
-    with conn:
+    with _lock, conn:
         conn.execute(
             "UPDATE jobs SET status = ?, applied_at = CASE WHEN ? = 'applied' AND applied_at IS NULL THEN ?"
             " ELSE applied_at END WHERE id = ?",
@@ -147,7 +148,7 @@ def set_status(conn, job_id, status):
 
 
 def add_note(conn, job_id, text):
-    with conn:
+    with _lock, conn:
         row = conn.execute("SELECT notes FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if row is None:
             return
@@ -187,7 +188,7 @@ def pending_rank(conn, limit=200):
 
 
 def record_source_run(conn, source, ok, count, error):
-    with conn:
+    with _lock, conn:
         conn.execute(
             "INSERT INTO source_runs (source, ran_at, ok, count, error) VALUES (?, ?, ?, ?, ?)",
             (source, _now(), int(bool(ok)), count, error),
@@ -206,7 +207,7 @@ def watches(conn):
 
 
 def add_watch(conn, company, career_url, kind, board_id):
-    with conn:
+    with _lock, conn:
         return conn.execute(
             "INSERT INTO watches (company, career_url, kind, board_id, created_at) VALUES (?, ?, ?, ?, ?)",
             (company, career_url, kind, board_id, _now()),
@@ -214,10 +215,10 @@ def add_watch(conn, company, career_url, kind, board_id):
 
 
 def set_watch_enabled(conn, watch_id, enabled):
-    with conn:
+    with _lock, conn:
         conn.execute("UPDATE watches SET enabled = ? WHERE id = ?", (int(bool(enabled)), watch_id))
 
 
 def remove_watch(conn, watch_id):
-    with conn:
+    with _lock, conn:
         conn.execute("DELETE FROM watches WHERE id = ?", (watch_id,))

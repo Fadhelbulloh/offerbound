@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -134,6 +135,32 @@ def test_source_runs_latest(conn):
     assert set(runs) == {"remotive", "arbeitnow"}
     assert runs["remotive"]["ok"] == 0 and runs["remotive"]["error"] == "timeout"
     assert runs["arbeitnow"]["count"] == 3
+
+
+def test_concurrent_writes_are_serialized(conn):
+    errors = []
+
+    def run(fn):
+        threads = [threading.Thread(target=lambda: _catch(fn, errors)) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    run(lambda: [db.upsert_job(conn, make_job()) for _ in range(50)])
+    assert errors == []
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
+    jid = db.get_job(conn, 1)["id"]
+    run(lambda: [db.add_note(conn, jid, "n") for _ in range(50)])
+    assert errors == []
+    assert len(json.loads(db.get_job(conn, jid)["notes"])) == 100
+
+
+def _catch(fn, errors):
+    try:
+        fn()
+    except Exception as e:
+        errors.append(e)
 
 
 def test_watches(conn):
