@@ -105,8 +105,9 @@ def upsert_job(conn, job):
             conn.execute(
                 "UPDATE jobs SET last_seen = ?, url = COALESCE(?, url), description = COALESCE(?, description),"
                 " salary_text = COALESCE(?, salary_text), location = COALESCE(?, location),"
-                " source_url = COALESCE(?, source_url) WHERE id = ?",
-                (now, job.url, job.description, _salary_text(job), job.location, job.source_url, existing[0]),
+                " source_url = COALESCE(?, source_url), sponsor_signal = COALESCE(?, sponsor_signal) WHERE id = ?",
+                (now, job.url, job.description, _salary_text(job), job.location, job.source_url, job.sponsor_signal,
+                 existing[0]),
             )
             return existing[0], False
         cur = conn.execute(

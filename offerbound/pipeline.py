@@ -1,9 +1,11 @@
+import logging
 import threading
 from dataclasses import dataclass, field
 
 from . import db, filters, normalize, rank, sources, sponsors, watch
 
 _lock = threading.RLock()
+log = logging.getLogger("offerbound")
 
 
 @dataclass
@@ -15,6 +17,17 @@ class FetchResult:
     errors: list = field(default_factory=list)
 
 
+def _registers():
+    registers = sponsors.load()
+    if any(registers.values()):
+        return registers
+    try:
+        sponsors.refresh()
+        return sponsors.load()
+    except Exception:
+        log.exception("sponsor refresh failed")
+        return registers
+
 def run_fetch(conn, cfg):
     with _lock:
         return _fetch(conn, cfg)
@@ -23,7 +36,7 @@ def _fetch(conn, cfg):
     result = FetchResult()
     jobs = sources.fetch_enabled(conn, cfg) + watch.fetch_watched(conn)
     result.fetched = len(jobs)
-    registers = sponsors.load()
+    registers = _registers()
     for job in normalize.dedupe(jobs):
         if not filters.screen(job, cfg["profile"], cfg["preferences"]).passed:
             result.screened_out += 1

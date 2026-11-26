@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from offerbound import db, llm, normalize, pipeline, sources, watch
+from offerbound import db, llm, normalize, pipeline, sources, sponsors, watch
 from offerbound.config import DEFAULTS
 
 CFG = {
@@ -91,3 +91,18 @@ def test_run_fetch_holds_lock(conn, monkeypatch):
     monkeypatch.setattr(watch, "fetch_watched", lambda conn: [])
     pipeline.run_fetch(conn, CFG)
     assert seen == [False]
+
+def test_run_fetch_refreshes_sponsors_when_empty(conn, stub_sources, monkeypatch):
+    calls = []
+    monkeypatch.setattr(sponsors, "refresh", lambda: calls.append(1))
+    pipeline.run_fetch(conn, CFG)
+    assert calls == [1]
+
+def test_run_fetch_survives_sponsor_refresh_failure(conn, stub_sources, monkeypatch):
+    monkeypatch.setattr(sponsors, "refresh", lambda: 1 / 0)
+    assert pipeline.run_fetch(conn, CFG).inserted == 2
+
+def test_run_fetch_skips_refresh_when_loaded(conn, stub_sources, monkeypatch):
+    monkeypatch.setattr(sponsors, "load", lambda: {"nl": {"acme"}, "uk": set()})
+    monkeypatch.setattr(sponsors, "refresh", lambda: 1 / 0)
+    assert pipeline.run_fetch(conn, CFG).inserted == 2

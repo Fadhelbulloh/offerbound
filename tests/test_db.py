@@ -172,3 +172,11 @@ def test_watches(conn):
     assert db.watches(conn)[0]["enabled"] == 0
     db.remove_watch(conn, wid)
     assert db.watches(conn) == []
+
+def test_upsert_sets_sponsor_signal_on_update(conn):
+    jid, _ = db.upsert_job(conn, make_job())
+    assert db.get_job(conn, jid)["sponsor_signal"] is None
+    db.upsert_job(conn, make_job(sponsor_signal="ind"))
+    assert db.get_job(conn, jid)["sponsor_signal"] == "ind"
+    db.upsert_job(conn, make_job())
+    assert db.get_job(conn, jid)["sponsor_signal"] == "ind"
