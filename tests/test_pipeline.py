@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from offerbound import db, llm, normalize, pipeline, sources, watch
@@ -69,3 +71,23 @@ def test_run_daily_ranks(conn, stub_sources, monkeypatch):
     r = pipeline.run_daily(conn, CFG)
     assert r.inserted == 2
     assert conn.execute("SELECT count(*) FROM jobs WHERE score = 70").fetchone()[0] == 2
+
+def test_run_fetch_holds_lock(conn, monkeypatch):
+    seen = []
+
+    def probe():
+        got = pipeline._lock.acquire(blocking=False)
+        seen.append(got)
+        if got:
+            pipeline._lock.release()
+
+    def fetch(conn, cfg):
+        t = threading.Thread(target=probe)
+        t.start()
+        t.join()
+        return []
+
+    monkeypatch.setattr(sources, "fetch_enabled", fetch)
+    monkeypatch.setattr(watch, "fetch_watched", lambda conn: [])
+    pipeline.run_fetch(conn, CFG)
+    assert seen == [False]

@@ -179,7 +179,7 @@ def test_step7_pdf_status(srv):
     assert post_form(srv, "/onboarding/7", {}).status == 302 and _done() == [7]
 
 
-def test_step8_runs_first_fetch(srv, cfg, monkeypatch):
+def test_step8_runs_first_fetch(srv, httpd, cfg, monkeypatch):
     calls = []
     monkeypatch.setattr(pipeline, "run_daily", lambda conn, c: calls.append(1) or pipeline.FetchResult())
     cfg["onboarding"]["done_steps"] = list(range(1, 8))
@@ -192,6 +192,7 @@ def test_step8_runs_first_fetch(srv, cfg, monkeypatch):
             break
         time.sleep(0.02)
     assert calls == [1]
+    assert db.get_meta(httpd.conn, "last_daily")
     assert "First fetch running" in get(srv, "/?first=1").body
 
 

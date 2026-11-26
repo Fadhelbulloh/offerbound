@@ -65,3 +65,12 @@ def test_tick_swallows_errors(monkeypatch):
     conn = db.connect()
     scheduler.tick(conn, 8787, now=dt("2026-11-26 07:05"))
     assert db.get_meta(conn, "last_daily") is None
+
+def test_tick_skips_daily_after_onboarding_stamp(monkeypatch):
+    _done_cfg()
+    monkeypatch.setattr(pipeline, "run_daily", lambda conn, cfg: 1 / 0)
+    monkeypatch.setattr(sponsors, "refresh", lambda: None)
+    conn = db.connect()
+    db.set_meta(conn, "last_daily", dt("2026-11-26 07:03").isoformat())
+    scheduler.tick(conn, 8787, now=dt("2026-11-26 07:04"))
+    assert db.get_meta(conn, "last_daily") == dt("2026-11-26 07:03").isoformat()

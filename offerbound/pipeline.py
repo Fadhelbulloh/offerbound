@@ -1,6 +1,9 @@
+import threading
 from dataclasses import dataclass, field
 
 from . import db, filters, normalize, rank, sources, sponsors, watch
+
+_lock = threading.RLock()
 
 
 @dataclass
@@ -13,6 +16,10 @@ class FetchResult:
 
 
 def run_fetch(conn, cfg):
+    with _lock:
+        return _fetch(conn, cfg)
+
+def _fetch(conn, cfg):
     result = FetchResult()
     jobs = sources.fetch_enabled(conn, cfg) + watch.fetch_watched(conn)
     result.fetched = len(jobs)
@@ -32,6 +39,7 @@ def run_fetch(conn, cfg):
 
 
 def run_daily(conn, cfg):
-    result = run_fetch(conn, cfg)
-    rank.rank_pending(conn, cfg)
+    with _lock:
+        result = run_fetch(conn, cfg)
+        rank.rank_pending(conn, cfg)
     return result

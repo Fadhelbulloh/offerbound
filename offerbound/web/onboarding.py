@@ -1,4 +1,5 @@
 import io
+from datetime import datetime
 
 from .. import config, db, llm, paths, pipeline, render, sources, watch
 from .pages import _a, _e, layout
@@ -253,6 +254,7 @@ def finish_render(cfg, form):
 
 def finish_save(cfg, form):
     srv = CTX["server"]
+    db.set_meta(srv.conn, "last_daily", datetime.now().isoformat())
     srv.enqueue(lambda: pipeline.run_daily(srv.conn, cfg))
     return []
 
