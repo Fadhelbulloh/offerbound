@@ -62,6 +62,26 @@ def _safe_child(base, rel):
     return target
 
 
+_DAYS_HOURS = {"1": 24, "7": 168, "30": 720, "90": 2160, "all": None}
+
+
+def _filter_all(rows, qs):
+    lane = (qs.get("lane") or "").strip()
+    elig = (qs.get("eligibility") or "").strip().lower()
+    q = (qs.get("q") or "").strip().lower()
+    out = rows
+    if lane:
+        out = [r for r in out if (r["lane"] or "") == lane]
+    if elig:
+        out = [r for r in out if (r["eligibility"] or "").lower() == elig]
+    if q:
+        out = [
+            r for r in out
+            if q in " ".join(str(r[k] or "") for k in ("title", "company", "location", "reason", "description")).lower()
+        ]
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "offerbound"
 
@@ -122,13 +142,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, "", extra={"Location": f"/onboarding/{step}"})
             rows = db.list_jobs(conn, since_hours=24, min_score=cfg["preferences"]["min_score"], statuses=("new",),
                                 exclude_ineligible=True)
-            notice = "First fetch running in the background. Reload in a minute." if "first=1" in url.query else ""
-            return self._send(200, pages.digest(rows, "last 24h", cfg, TOKEN, notice=notice))
+            shortlist_count = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'shortlist'").fetchone()[0]
+            first = "first=1" in url.query
+            notice = "First fetch running in the background. This page will refresh automatically once ready." if first else ""
+            poll_task = self.server.last_fetch_task if first else None
+            return self._send(200, pages.digest(rows, "last 24h", cfg, TOKEN, notice=notice,
+                                                shortlist_count=shortlist_count, poll_task=poll_task))
         if path.startswith("/onboarding/"):
             return self._send(200, onboarding.page(cfg, _step(path[12:]), TOKEN))
         if path == "/all":
-            rows = db.list_jobs(conn, since_hours=720, min_score=None, statuses=None, exclude_ineligible=False)
-            return self._send(200, pages.digest(rows, "last 30 days", cfg, TOKEN, title="all"))
+            qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+            since = _DAYS_HOURS.get(qs.get("days", "30"), 720)
+            st = qs.get("status", "")
+            statuses = (st,) if st in db.STATUSES else None
+            ms_raw = (qs.get("min_score") or "").strip()
+            min_score = int(ms_raw) if ms_raw.isdigit() else None
+            rows = db.list_jobs(conn, since_hours=since, min_score=min_score, statuses=statuses, exclude_ineligible=False)
+            return self._send(200, pages.all_jobs(_filter_all(rows, qs), qs, cfg, TOKEN))
         if path == "/applied":
             rows = db.list_jobs(conn, since_hours=None, min_score=None, statuses=("applied", "screening", "offer"),
                                 exclude_ineligible=False)
@@ -220,7 +250,9 @@ class Handler(BaseHTTPRequestHandler):
             questions = str(body.get("questions") or "")
             return self._json(200, self.server.enqueue(lambda: qa.run(conn, cfg, jid, questions)))
         if path == "/api/fetch":
-            return self._json(200, self.server.enqueue(lambda: pipeline.run_daily(conn, cfg)))
+            res = self.server.enqueue(lambda: pipeline.run_daily(conn, cfg))
+            self.server.last_fetch_task = res["task"]
+            return self._json(200, res)
         if path == "/api/source/toggle":
             name = str(body.get("name") or "")
             if name not in sources.SOURCES:
@@ -296,6 +328,7 @@ class Server(ThreadingHTTPServer):
         self.conn = db.connect()
         onboarding.CTX["server"] = self
         self.tasks = {}
+        self.last_fetch_task = None
         self.queue = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()
 

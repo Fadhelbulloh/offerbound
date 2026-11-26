@@ -91,3 +91,13 @@ def test_page_lists_all_sources(srv, httpd):
     assert all(m.LABEL in body for m in SOURCES.values())
     assert all(m.HOME in body for m in SOURCES.values())
     assert "HTTPError: 503" in body and "/api/source/toggle" in body
+    assert 'class="resp-table"' in body and 'class="switch"' in body
+
+
+def test_sources_destructive_buttons_have_confirm(srv, httpd, monkeypatch, stub_resolve_ok):
+    monkeypatch.setattr(http, "get_text", lambda url: RSS)
+    post(srv, "/api/feed/add", {"url": "https://x.test/jobs.rss", "label": "MyFeed"})
+    post(srv, "/api/watch/add", {"company": "Acme", "career_url": "https://acme.example/careers"})
+    body = get(srv, "/sources").body
+    assert "data-confirm=" in body
+

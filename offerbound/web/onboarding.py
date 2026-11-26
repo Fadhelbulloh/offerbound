@@ -338,7 +338,8 @@ def finish_render(cfg, form):
 def finish_save(cfg, form):
     srv = CTX["server"]
     db.set_meta(srv.conn, "last_daily", datetime.now().isoformat())
-    srv.enqueue(lambda: pipeline.run_daily(srv.conn, cfg))
+    res = srv.enqueue(lambda: pipeline.run_daily(srv.conn, cfg))
+    srv.last_fetch_task = res["task"]
     return []
 
 

@@ -233,3 +233,65 @@ def test_design_doc_and_favicon_and_css_tokens(srv):
     for var in ("--border-control", "--ok-border", "--warn-border", "--err-border", "--lane-border", "--sal-border"):
         assert re.search(rf"{re.escape(var)}:\s*#[0-9a-fA-F]{{6}}", css), var
 
+
+def test_all_jobs_filters_shortlist_and_pagination(srv, conn):
+    j1 = _seed(conn, company="Alpha Go", title="Go Engineer")
+    db.set_rank(conn, j1, 88, "Strong Go", "remote", "confirmed", "Remote worldwide")
+    db.set_status(conn, j1, "shortlist")
+
+    j2 = _seed(conn, company="Beta Java", title="Java Developer")
+    db.set_rank(conn, j2, 52, "Partial match", "relocation", "ineligible", "EU citizens only")
+    db.set_status(conn, j2, "rejected")
+
+    # Digest links to shortlisted jobs
+    digest_body = get(srv, "/").body
+    assert "/all?status=shortlist" in digest_body
+
+    # Filter by status=shortlist
+    short_body = get(srv, "/all?status=shortlist").body
+    assert "Alpha Go" in short_body and "Beta Java" not in short_body
+
+    # Filter by search query q=Java
+    q_body = get(srv, "/all?q=Java").body
+    assert "Beta Java" in q_body and "Alpha Go" not in q_body
+
+    # Filter by lane & eligibility
+    lane_body = get(srv, "/all?lane=remote&eligibility=confirmed").body
+    assert "Alpha Go" in lane_body and "Beta Java" not in lane_body
+
+    # Pagination slices >25 jobs
+    for i in range(28):
+        jid = _seed(conn, company=f"PagedCo {i}", title=f"Role {i}")
+        db.set_rank(conn, jid, 70, "Fit", "remote", "likely", "")
+    p1 = get(srv, "/all?page=1").body
+    p2 = get(srv, "/all?page=2").body
+    assert "page=2" in p1 and "Page 2 of" in p2
+
+
+def test_settings_human_summary_aria_and_empty_states(srv, conn, cfg, ranked_job):
+    cfg["profile"]["name"] = "Ada Lovelace"
+    cfg["preferences"]["roles"] = ["Backend Engineer"]
+    config.save(cfg)
+
+    s_body = get(srv, "/settings").body
+    assert "Ada Lovelace" in s_body and "Backend Engineer" in s_body
+    # Raw json.dumps keys must be gone from /settings
+    assert '"location_country":' not in s_body and '"needs_sponsorship":' not in s_body
+    assert 'aria-current="page"' in s_body and 'aria-live="polite"' in s_body
+
+    # Manual add form warns about LinkedIn / Wellfound pasted text fallback
+    d_body = get(srv, "/").body
+    assert "LinkedIn" in d_body and "Wellfound" in d_body
+
+    # Applied empty state offers next action instead of bare "No applications yet."
+    a_body = get(srv, "/applied").body
+    assert 'href="/"' in a_body and "No applications yet." not in a_body
+
+    # Job detail page lets user move status back to new/shortlist
+    db.set_status(conn, ranked_job, "applied")
+    j_body = get(srv, f"/job/{ranked_job}").body
+    assert "&quot;status&quot;: &quot;shortlist&quot;" in j_body
+    assert "&quot;status&quot;: &quot;new&quot;" in j_body
+    assert "Move to New" in j_body and "Shortlist" in j_body
+
+

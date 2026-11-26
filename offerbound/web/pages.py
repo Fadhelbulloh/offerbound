@@ -1,40 +1,157 @@
 import json
 from datetime import datetime, timezone
 from html import escape
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
-from .. import config
+from .. import config, db, paths
 from ..sources import SOURCES
 
-_LANES = {"remote": "Global Remote", "relocation": "Relocation"}
-_ELIG = {"confirmed": ("Confirmed", "chip-ok"), "likely": ("Likely", "chip-warn"), "unclear": ("Unclear", "chip-muted"),
-         "ineligible": ("Ineligible", "chip-err")}
-_NAV = (("digest", "/"), ("all", "/all"), ("applied", "/applied"), ("sources", "/sources"), ("settings", "/settings"))
+_LANES = {"remote": "Global Remote", "relocation": "Relocation", "local": "Local"}
+_ELIG = {
+    "confirmed": ("Confirmed", "chip-ok"),
+    "likely": ("Likely", "chip-warn"),
+    "unclear": ("Unclear", "chip-muted"),
+    "ineligible": ("Ineligible", "chip-err"),
+}
+_NAV = (
+    ("digest", "Digest", "/"),
+    ("all", "All Jobs", "/all"),
+    ("applied", "Applied", "/applied"),
+    ("sources", "Sources", "/sources"),
+    ("settings", "Settings", "/settings"),
+)
 _STAGES = ("applied", "screening", "offer", "rejected")
+_STATUS_LABELS = {
+    "new": "Move to New",
+    "shortlist": "Shortlist",
+    "applied": "Mark Applied",
+    "screening": "Screening",
+    "offer": "Offer",
+    "rejected": "Reject",
+}
+_FILE_LABELS = {
+    "cv.pdf": "Tailored CV (PDF)",
+    "cv.html": "Tailored CV (HTML)",
+    "cv.md": "Tailored CV (Markdown)",
+    "cover.pdf": "Cover Letter (PDF)",
+    "cover.html": "Cover Letter (HTML)",
+    "cover.md": "Cover Letter (Markdown)",
+    "qa.html": "Application Q&A (HTML)",
+}
+_DAYS_OPTIONS = (("1", "Last 24 hours"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("90", "Last 90 days"), ("all", "All time"))
+_PAGE_SIZE = 25
 
 _JS = """
-var tok=document.querySelector('meta[name=ob-token]').content;
-function call(api,body,b){b.disabled=true;var old=b.textContent;b.textContent='working';
-fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify(body)})
-.then(function(r){return r.json()}).then(function(j){
-if(j.error){b.textContent='failed: '+j.error;return}
-if(j.queued){return poll(j.task,b)}location.reload()})
-.catch(function(){b.textContent='failed'})}
-function poll(id,b){fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
-if(t.state==='done'){b.textContent='done';location.reload()}
-else if(t.state==='error'){b.textContent='failed: '+t.error}
-else setTimeout(function(){poll(id,b)},1000)})}
+(function(){
+var meta=document.querySelector('meta[name=ob-token]');
+var tok=meta?meta.content:'';
+var bar=document.getElementById('live-status');
+function announce(html,kind){
+  if(!bar)return;
+  bar.className='status-bar'+(kind?' '+kind:'');
+  bar.innerHTML=html;
+  bar.hidden=false;
+}
+function esc(s){var d=document.createElement('div');d.textContent=String(s||'');return d.innerHTML;}
+function doneLinks(res,jobId){
+  var parts=['<span>Tailored documents ready:</span>'];
+  if(res&&res.cv)parts.push('<a href="'+esc(res.cv)+'" target="_blank" rel="noopener">Open CV</a>');
+  if(res&&res.cover)parts.push('<a href="'+esc(res.cover)+'" target="_blank" rel="noopener">Open Cover Letter</a>');
+  if(res&&res.path)parts.push('<a href="'+esc(res.path)+'" target="_blank" rel="noopener">Open Q&amp;A</a>');
+  if(jobId)parts.push('<a href="/job/'+encodeURIComponent(jobId)+'">View Job</a>');
+  return parts.join(' ');
+}
+function poll(id,b,old,api,body){
+  fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
+    if(t.state==='done'){
+      if(api==='/api/tailor'&&location.pathname.indexOf('/job/')!==0){
+        if(b){b.disabled=false;b.textContent='Tailored ✓';}
+        announce(doneLinks(t.result,body&&body.id),'is-ok');
+        return;
+      }
+      location.reload();
+    }else if(t.state==='error'){
+      if(b){b.disabled=false;b.textContent=old;}
+      announce('Action failed: '+esc(t.error||'unknown error'),'is-err');
+    }else{
+      setTimeout(function(){poll(id,b,old,api,body)},1000);
+    }
+  }).catch(function(){
+    if(b){b.disabled=false;b.textContent=old;}
+    announce('Lost connection to local server. Check terminal and retry.','is-err');
+  });
+}
+function call(api,body,b){
+  var old=b?b.textContent:'';
+  if(b){b.disabled=true;b.textContent='Working…';}
+  announce('Working…','');
+  fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify(body)})
+  .then(function(r){return r.json()}).then(function(j){
+    if(j.error){
+      if(b){b.disabled=false;b.textContent=old;}
+      announce('Could not complete action: '+esc(j.error),'is-err');
+      return;
+    }
+    if(j.queued)return poll(j.task,b,old,api,body);
+    if(api==='/api/add'&&j.id){location.href='/job/'+j.id;return;}
+    location.reload();
+  }).catch(function(){
+    if(b){b.disabled=false;b.textContent=old;}
+    announce('Request failed. Make sure offerbound is still running.','is-err');
+  });
+}
 document.addEventListener('click',function(e){
-var p=e.target.closest('button[data-preset-url]');
-if(p){var f=p.closest('form');if(!f)return;
-var u=f.querySelector('input[name="base_url"]'),m=f.querySelector('input[name="model"]'),k=f.querySelector('input[name="api_key"]');
-if(u)u.value=p.dataset.presetUrl;if(m)m.value=p.dataset.presetModel||'';if(k&&p.dataset.presetKey&&!k.value)k.value=p.dataset.presetKey;return}
-var b=e.target.closest('button[data-api]');if(!b)return;
-call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b)});
-document.addEventListener('change',function(e){var c=e.target.closest('input[data-api]');if(!c)return;
-var body=JSON.parse(c.dataset.body||'{}');body.enabled=c.checked;call(c.dataset.api,body,c)});
-document.addEventListener('submit',function(e){var f=e.target.closest('form[data-api]');if(!f)return;e.preventDefault();
-var body={};new FormData(f).forEach(function(v,k){body[k]=v});call(f.dataset.api,body,f.querySelector('button'))});
+  var p=e.target.closest('button[data-preset-url]');
+  if(p){
+    var f=p.closest('form');if(!f)return;
+    var u=f.querySelector('input[name="base_url"]'),m=f.querySelector('input[name="model"]'),k=f.querySelector('input[name="api_key"]');
+    if(u)u.value=p.dataset.presetUrl;
+    if(m)m.value=p.dataset.presetModel||'';
+    if(k&&p.dataset.presetKey&&!k.value)k.value=p.dataset.presetKey;
+    announce('Filled '+esc(p.textContent.replace(/^Use\\s+/,''))+' defaults. Add your API key and save.','is-ok');
+    return;
+  }
+  var b=e.target.closest('button[data-api]');
+  if(!b)return;
+  if(b.dataset.confirm&&!window.confirm(b.dataset.confirm))return;
+  call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b);
+});
+document.addEventListener('change',function(e){
+  var c=e.target.closest('input[data-api]');
+  if(!c)return;
+  var body=JSON.parse(c.dataset.body||'{}');
+  body.enabled=c.checked;
+  c.disabled=true;
+  fetch(c.dataset.api,{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify(body)})
+  .then(function(r){return r.json()}).then(function(j){
+    c.disabled=false;
+    if(j.error){c.checked=!c.checked;announce('Could not update source: '+esc(j.error),'is-err');return;}
+    announce('Saved source setting.','is-ok');
+  }).catch(function(){
+    c.disabled=false;c.checked=!c.checked;
+    announce('Could not save source setting.','is-err');
+  });
+});
+document.addEventListener('submit',function(e){
+  var f=e.target.closest('form[data-api]');
+  if(!f)return;
+  e.preventDefault();
+  var body={};
+  new FormData(f).forEach(function(v,k){body[k]=v});
+  call(f.dataset.api,body,f.querySelector('button[type="submit"],button'));
+});
+var firstNotice=document.querySelector('[data-poll-task]');
+if(firstNotice&&firstNotice.dataset.pollTask){
+  (function waitFirst(tid){
+    fetch('/api/task/'+tid).then(function(r){return r.json()}).then(function(t){
+      if(t.state==='done'||t.state==='error')location.href='/';
+      else setTimeout(function(){waitFirst(tid)},1500);
+    }).catch(function(){});
+  })(firstNotice.dataset.pollTask);
+}
+var fd=document.querySelector('details.filter-disclosure');
+if(fd&&window.innerWidth<=860&&fd.dataset.hasFilters==='0')fd.removeAttribute('open');
+})();
 """
 
 
@@ -78,8 +195,8 @@ def layout(title, body, token, current="", sub="", onboarding_mode=False):
         nav_html = '<div class="meta">Guided setup</div>'
     else:
         items = "".join(
-            f'<a href="{h}" aria-current="page">{n}</a>' if n == current else f'<a href="{h}">{n}</a>'
-            for n, h in _NAV
+            f'<a href="{h}" aria-current="page">{label}</a>' if key == current else f'<a href="{h}">{label}</a>'
+            for key, label, h in _NAV
         )
         nav_html = f'<nav aria-label="Primary">{items}</nav>'
     return (
@@ -96,9 +213,13 @@ def layout(title, body, token, current="", sub="", onboarding_mode=False):
     )
 
 
-def _btn(label, api, body, cls=""):
-    return (f'<button type="button" class="{cls}" data-api="{api}" data-body="{_a(json.dumps(body))}">'
-            f"{_e(label)}</button>")
+def _btn(label, api, body, cls="", confirm=""):
+    cf = f' data-confirm="{_a(confirm)}"' if confirm else ""
+    c = f' class="{cls}"' if cls else ""
+    return (
+        f'<button type="button"{c} data-api="{api}" data-body="{_a(json.dumps(body))}"{cf}>'
+        f"{_e(label)}</button>"
+    )
 
 
 def _chips(row):
@@ -117,70 +238,203 @@ def _chips(row):
 
 
 def _status_buttons(row, statuses):
-    return [_btn(s, "/api/status", {"id": row["id"], "status": s}, f"stage-btn-{s}") for s in statuses if s != row["status"]]
+    return [
+        _btn(_STATUS_LABELS.get(s, s.title()), "/api/status", {"id": row["id"], "status": s}, f"stage-btn-{s}")
+        for s in statuses if s != row["status"]
+    ]
 
 
-def card(row, cfg=None, applied_page=False):
+def card(row, cfg=None, applied_page=False, detail_page=False):
     score = row["score"]
     high = score is not None and score >= 75
-    cls = f'card stage-{row["status"]}' if applied_page else ("card job-card high" if high else "card job-card")
+    stage_cls = f' stage-{row["status"]}' if row["status"] in ("shortlist", "applied", "screening", "offer", "rejected") else ""
+    cls = f"card{stage_cls}" if applied_page else (f"card job-card high{stage_cls}" if high else f"card job-card{stage_cls}")
     score_html = f'<span class="score{" score-high" if high else ""}">{"unranked" if score is None else score}</span>'
     link = row["source_url"] or row["url"]
     via = f"via {_e(source_label(row['source'], cfg))}"
     if link:
         via = f'<a href="{_a(link)}" target="_blank" rel="noopener">{via}</a>'
-    tags = [f'id {row["id"]}', via, f'status {_e(row["status"])}']
+    tags = [f'#{row["id"]}', via, f'status: {_e(row["status"])}']
     if row["posted_at"] and local_time(row["posted_at"]):
         tags.append("posted " + local_time(row["posted_at"]))
     if applied_page and row["applied_at"]:
         tags.append("applied " + local_time(row["applied_at"]))
-    actions = [f'<a href="/job/{row["id"]}">detail</a>']
+    actions = []
+    if not detail_page:
+        actions.append(f'<a href="/job/{row["id"]}">View Details</a>')
     if row["url"]:
-        actions.append(f'<a href="{_a(row["url"])}" target="_blank" rel="noopener">posting</a>')
-    actions.append(_btn("tailor", "/api/tailor", {"id": row["id"]}, "primary"))
-    actions += _status_buttons(row, _STAGES if applied_page else ("shortlist", "applied", "rejected"))
+        actions.append(f'<a href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting</a>')
+    actions.append(_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "primary"))
+    if detail_page:
+        target_statuses = db.STATUSES
+    elif applied_page:
+        target_statuses = _STAGES
+    else:
+        target_statuses = ("shortlist", "applied", "rejected")
+    actions += _status_buttons(row, target_statuses)
     reason = f'<div class="reason">{_e(row["reason"])}</div>' if row["reason"] else ""
-    evidence = f'<div class="evidence">evidence: {_e(row["evidence"])}</div>' if row["evidence"] else ""
-    loc = f' . {_e(row["location"])}' if row["location"] else ""
+    evidence = f'<div class="evidence">Evidence: {_e(row["evidence"])}</div>' if row["evidence"] else ""
+    loc = f' · {_e(row["location"])}' if row["location"] else ""
+    title_html = _e(row["title"]) if detail_page else f'<a href="/job/{row["id"]}">{_e(row["title"])}</a>'
     return (
-        f'<article class="{cls}"><div class="row"><span class="title">{_e(row["title"])}</span>{score_html}</div>'
+        f'<article class="{cls}"><div class="row"><span class="title">{title_html}</span>{score_html}</div>'
         f'<div class="company">{_e(row["company"])}{loc}</div>{_chips(row)}{reason}{evidence}'
-        f'<div class="card-foot"><div class="tags">{" . ".join(tags)}</div>'
+        f'<div class="card-foot"><div class="tags">{" · ".join(tags)}</div>'
         f'<div class="actions">{"".join(actions)}</div></div></article>'
     )
 
 
-def digest(rows, window_label, cfg=None, token="", title="digest", notice=""):
-    cards = "".join(card(r, cfg) for r in rows) or '<div class="empty-state"><p>Nothing to show.</p></div>'
-    note = f'<p class="notice">{_e(notice)}</p>' if notice else ""
-    add = ('<details class="add-job"><summary>Add a job</summary><form data-api="/api/add">'
-           '<label>Job URL<input type="url" name="url"></label>'
-           '<label>Or paste the job text<textarea name="text" rows="4"></textarea></label>'
-           '<button type="submit">add</button></form></details>')
-    return layout(title, f"{note}{add}<h2>{_e(window_label)}</h2>{cards}", token, current=title,
+def _add_job_box():
+    return (
+        '<details class="disclosure add-job"><summary>Add a job manually (URL or pasted description)</summary>'
+        '<form data-api="/api/add">'
+        '<label>Public job URL (optional)<input type="url" name="url" placeholder="https://boards.greenhouse.io/…" autocomplete="off">'
+        '<small class="meta">For LinkedIn or Wellfound roles, leave URL blank or include it alongside the pasted posting text below (those sites block automated fetching).</small></label>'
+        '<label>Or paste the full job posting text<textarea name="text" rows="5" placeholder="Paste role title, company, and requirements…"></textarea></label>'
+        '<button type="submit" class="primary">Add Job</button></form></details>'
+    )
+
+
+def digest(rows, window_label, cfg=None, token="", title="digest", notice="", shortlist_count=0, poll_task=None):
+    empty = (
+        '<div class="empty-state">'
+        '<p>No new jobs matched your digest score threshold in the last 24 hours.</p>'
+        '<div class="actions">'
+        f'{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}'
+        '<a href="/all">Browse All Jobs</a>'
+        '<a href="/onboarding/2">Adjust Preferences</a>'
+        '</div></div>'
+    )
+    cards = "".join(card(r, cfg) for r in rows) or empty
+    poll_attr = f' data-poll-task="{_a(poll_task)}"' if poll_task else ""
+    note = f'<p class="notice" role="status"{poll_attr}>{_e(notice)}</p>' if notice else ""
+    shortlist_link = (
+        f'<a class="btn" href="/all?status=shortlist">Shortlisted ({shortlist_count})</a>'
+        if shortlist_count else '<a class="btn" href="/all?status=shortlist">View Shortlist</a>'
+    )
+    toolbar = (
+        f'<div class="toolbar-row"><h2>{_e(window_label)}</h2>'
+        f'<div class="actions">{shortlist_link}{_btn("Fetch Jobs Now", "/api/fetch", {})}</div></div>'
+    )
+    return layout(title, f"{note}{_add_job_box()}{toolbar}{cards}", token, current=title,
                   sub=f"{len(rows)} jobs, {window_label}")
 
 
+def _select(name, label, options, current):
+    opts = "".join(
+        f'<option value="{_a(val)}"{" selected" if val == current else ""}>{_e(text)}</option>'
+        for val, text in options
+    )
+    return f'<label>{_e(label)}<select name="{name}">{opts}</select></label>'
+
+
+def _page_href(qs, page_num):
+    params = {k: v for k, v in qs.items() if v and k != "page"}
+    params["page"] = str(page_num)
+    return "/all?" + urlencode(params)
+
+
+def all_jobs(rows, qs=None, cfg=None, token=""):
+    qs = qs or {}
+    q = qs.get("q", "").strip()
+    status = qs.get("status", "")
+    lane = qs.get("lane", "")
+    elig = qs.get("eligibility", "")
+    min_score = qs.get("min_score", "").strip()
+    days = qs.get("days", "30") or "30"
+    has_filters = any([q, status, lane, elig, min_score, days != "30"])
+
+    total = len(rows)
+    total_pages = max(1, (total + _PAGE_SIZE - 1) // _PAGE_SIZE)
+    try:
+        page_num = max(1, min(total_pages, int(qs.get("page") or 1)))
+    except ValueError:
+        page_num = 1
+    start = (page_num - 1) * _PAGE_SIZE
+    page_rows = rows[start:start + _PAGE_SIZE]
+
+    status_opts = [("", "All statuses")] + [(s, s.title()) for s in db.STATUSES]
+    lane_opts = [("", "All work setups")] + [(k, v) for k, v in _LANES.items()]
+    elig_opts = [("", "All visa signals")] + [(k, v[0]) for k, v in _ELIG.items()]
+    rail = (
+        '<aside class="filter-rail">'
+        f'<details class="filter-disclosure" open data-has-filters="{"1" if has_filters else "0"}">'
+        '<summary><h2>Filter &amp; Search</h2></summary>'
+        '<form method="get" action="/all" class="filter-group">'
+        f'<label>Keyword or company<input type="search" name="q" value="{_a(q)}" placeholder="Search title, company, stack…" autocomplete="off"></label>'
+        + _select("status", "Application status", status_opts, status)
+        + _select("lane", "Work setup (lane)", lane_opts, lane)
+        + _select("eligibility", "Eligibility", elig_opts, elig)
+        + f'<label>Minimum score<input type="number" name="min_score" min="0" max="100" value="{_a(min_score)}" placeholder="Any score…"></label>'
+        + _select("days", "Seen within", _DAYS_OPTIONS, days)
+        + '<div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>'
+        '<a class="btn" href="/all">Reset</a></div>'
+        '</form></details></aside>'
+    )
+
+    if page_rows:
+        cards = "".join(card(r, cfg, applied_page=r["status"] in _STAGES) for r in page_rows)
+    elif has_filters:
+        cards = (
+            '<div class="empty-state"><p>No jobs match your active filters.</p>'
+            '<div class="actions"><a href="/all">Reset Filters</a></div></div>'
+        )
+    else:
+        cards = (
+            '<div class="empty-state"><p>No jobs stored yet. Run a fetch or add a job manually above.</p>'
+            f'<div class="actions">{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}</div></div>'
+        )
+
+    pager = ""
+    if total_pages > 1:
+        prev_btn = f'<a class="btn" href="{_a(_page_href(qs, page_num - 1))}">Previous</a>' if page_num > 1 else '<span></span>'
+        next_btn = f'<a class="btn" href="{_a(_page_href(qs, page_num + 1))}">Next</a>' if page_num < total_pages else '<span></span>'
+        pager = f'<nav class="pager" aria-label="Pagination">{prev_btn}<span class="meta">Page {page_num} of {total_pages} ({total} jobs)</span>{next_btn}</nav>'
+
+    days_label = dict(_DAYS_OPTIONS).get(days, "Last 30 days")
+    heading = f"{total} matching jobs ({days_label.lower()})"
+    main_col = f'<section class="workspace-main">{_add_job_box()}<div class="toolbar-row"><h2>{_e(heading)}</h2></div>{cards}{pager}</section>'
+    return layout("all", f'<div class="workspace">{rail}{main_col}</div>', token, current="all", sub=heading)
+
+
 def applied(rows, cfg=None, token=""):
-    cards = "".join(card(r, cfg, applied_page=True) for r in rows) or '<div class="empty-state"><p>No applications yet.</p></div>'
-    counts = " . ".join(f"{sum(r['status'] == s for r in rows)} {s}" for s in ("applied", "screening", "offer"))
-    return layout("applied", f"<h2>Applied</h2>{cards}", token, current="applied", sub=counts)
+    empty = (
+        '<div class="empty-state">'
+        '<p>No tracked applications yet. Mark any role as Applied from your Digest or All Jobs to track interviews and offers here.</p>'
+        '<div class="actions"><a href="/">Open Digest</a><a href="/all?status=shortlist">View Shortlist</a></div>'
+        '</div>'
+    )
+    cards = "".join(card(r, cfg, applied_page=True) for r in rows) or empty
+    counts = " · ".join(f"{sum(r['status'] == s for r in rows)} {s}" for s in ("applied", "screening", "offer"))
+    return layout("applied", f"<h2>Tracked Applications</h2>{cards}", token, current="applied", sub=counts)
+
+
+def _file_label(url):
+    name = url.rsplit("/", 1)[-1]
+    return _FILE_LABELS.get(name, name)
 
 
 def job(row, cfg=None, token="", files=()):
     notes = json.loads(row["notes"] or "[]")
-    notes_html = "".join(f"<li><span class=\"meta\">{local_time(n['at'])}</span> {_e(n['text'])}</li>" for n in notes)
-    files_html = "".join(f'<li><a href="{_a(u)}">{_e(u.rsplit("/", 1)[-1])}</a></li>' for u in files)
+    notes_html = "".join(f'<li><span class="meta">{local_time(n["at"])}</span> {_e(n["text"])}</li>' for n in notes)
+    files_html = "".join(
+        f'<li><a href="{_a(u)}" target="_blank" rel="noopener">{_e(_file_label(u))}</a></li>'
+        for u in files
+    )
     body = (
-        card(row, cfg)
-        + f'<h2>Description</h2><pre class="desc">{_e(row["description"]) or "(none)"}</pre>'
-        + f'<h2>Files</h2><ul>{files_html or "<li>none yet</li>"}</ul>'
-        + f'<h2>Notes</h2><ul class="notes">{notes_html}</ul>'
+        '<p><a class="btn" href="/all">Back to All Jobs</a></p>'
+        + card(row, cfg, detail_page=True)
+        + f'<h2>Generated Documents</h2><ul class="file-list">{files_html or "<li class=\"meta\">No documents generated yet. Click Tailor CV above or generate Q&amp;A answers below.</li>"}</ul>'
+        + '<h2>Application Questions &amp; Email Draft</h2>'
+        + f'<form data-api="/api/qa"><input type="hidden" name="id" value="{row["id"]}">'
+        '<label>Paste application form questions (one per line, optionally include hiring email address to draft an email)'
+        '<textarea name="questions" rows="6" required placeholder="Why do you want to work here?\nWhat is your expected annual salary?\nSend to careers@company.com…"></textarea></label>'
+        '<button type="submit" class="primary">Generate Answers</button></form>'
+        + f'<h2>Notes</h2><ul class="notes">{notes_html or "<li class=\"meta\">No notes yet.</li>"}</ul>'
         + f'<form data-api="/api/note"><input type="hidden" name="id" value="{row["id"]}">'
-        '<textarea name="text" rows="2" required aria-label="Note"></textarea><button type="submit">add note</button></form>'
-        + f'<h2>Form answers</h2><form data-api="/api/qa"><input type="hidden" name="id" value="{row["id"]}">'
-        '<textarea name="questions" rows="6" required aria-label="Questions" placeholder="One question per line"></textarea>'
-        '<button type="submit">answer</button></form>'
+        '<label>Add private note<textarea name="text" rows="2" required placeholder="Recruiter screen scheduled, referral name, follow-up date…"></textarea></label>'
+        '<button type="submit">Save Note</button></form>'
+        + f'<h2>Job Description</h2><pre class="desc">{_e(row["description"]) or "(No description text stored)"}</pre>'
     )
     return layout(f"job {row['id']}", body, token, sub=f"{row['title']} at {row['company']}")
 
@@ -188,72 +442,126 @@ def job(row, cfg=None, token="", files=()):
 def _masked_llm(cfg):
     rows = [("default", cfg["llm"]["default"])] + [(f, v) for f, v in cfg["llm"]["features"].items() if v]
     return "".join(
-        f"<tr><td>{_e(name)}</td><td>{_e(v.get('base_url', ''))}</td><td>{_e(v.get('model', ''))}</td>"
-        f"<td>{_e(config.mask(v.get('api_key', '')))}</td></tr>"
+        f'<tr><td data-label="Scope">{_e(name)}</td><td data-label="Base URL">{_e(v.get("base_url") or "Not set")}</td>'
+        f'<td data-label="Model">{_e(v.get("model") or "Not set")}</td>'
+        f'<td data-label="API Key">{_e(config.mask(v.get("api_key", "")) or "Not set")}</td></tr>'
         for name, v in rows
     )
+
+
+def _kv(items):
+    return '<dl class="kv-list">' + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in items) + "</dl>"
 
 
 def settings(cfg, token=""):
     from . import onboarding
 
     done = set(cfg["onboarding"]["done_steps"])
-    steps = "".join(f'<li><a href="/onboarding/{i}">{_e(t)}</a>{" ✓" if i in done else ""}</li>'
-                    for i, (_, t, _, _) in enumerate(onboarding.STEPS, 1))
-    body = (
-        f'<h2>Setup steps</h2><ol class="steps">{steps}</ol>'
-        "<h2>LLM</h2><table><tr><th>scope</th><th>base_url</th><th>model</th><th>api_key</th></tr>"
-        f"{_masked_llm(cfg)}</table>"
-        f'<h2>Profile</h2><pre>{_e(json.dumps(cfg["profile"], indent=2))}</pre>'
-        f'<h2>Preferences</h2><pre>{_e(json.dumps(cfg["preferences"], indent=2))}</pre>'
+    steps = "".join(
+        f'<li><a href="/onboarding/{i}" class="{"is-done" if i in done else ""}">{i}. {_e(t)}{" ✓" if i in done else ""}</a></li>'
+        for i, (_, t, _, _) in enumerate(onboarding.STEPS, 1)
     )
-    return layout("settings", body, token, current="settings")
+    p = cfg["profile"]
+    pref = cfg["preferences"]
+    tg = cfg["telegram"]
+    cv_exists = paths.file("cv", "cv.md").exists()
+
+    profile_card = (
+        '<section class="settings-card"><div class="row"><h3>Candidate Profile</h3>'
+        '<div class="actions"><a href="/onboarding/1">Edit Profile</a></div></div>'
+        + _kv([
+            ("Name", p.get("name") or "Not set"),
+            ("Email", p.get("email") or "Not set"),
+            ("Phone", p.get("phone") or "Not set"),
+            ("Country", p.get("location_country") or "Not set"),
+            ("Work auth", ", ".join(x.upper() for x in p.get("work_authorization", [])) or "Not set"),
+            ("Needs sponsorship", "Yes" if p.get("needs_sponsorship") else "No"),
+            ("Notice period", p.get("notice_period") or "Not set"),
+            ("Salary floor", "Saved locally (private)" if p.get("salary_floor") is not None else "Not set"),
+            ("Master CV", "Ready (cv/cv.md)" if cv_exists else "Missing"),
+        ])
+        + "</section>"
+    )
+    prefs_card = (
+        '<section class="settings-card"><div class="row"><h3>Preferences &amp; Schedule</h3>'
+        '<div class="actions"><a href="/onboarding/2">Edit Preferences</a></div></div>'
+        + _kv([
+            ("Work setups", ", ".join(_LANES.get(x, x) for x in pref.get("lanes", [])) or "None selected"),
+            ("Target countries", ", ".join(pref.get("countries", [])) or "Any"),
+            ("Target roles", ", ".join(pref.get("roles", [])) or "Any"),
+            ("Keywords", ", ".join(pref.get("keywords", [])) or "None"),
+            ("Minimum score", str(pref.get("min_score", 70))),
+            ("Daily fetch", cfg.get("schedule", {}).get("daily_fetch", "07:00") + " local"),
+            ("Telegram digest", ("Enabled (" + (tg.get("chat_id") or "no chat ID") + ")") if tg.get("enabled") else "Disabled"),
+        ])
+        + "</section>"
+    )
+    body = (
+        f'<h2>Setup Wizard Steps</h2><ol class="steps">{steps}</ol>'
+        f'<div class="settings-grid">{profile_card}{prefs_card}</div>'
+        '<div class="toolbar-row"><h2>LLM Connections</h2>'
+        '<div class="actions"><a href="/onboarding/3">Edit Default LLM</a><a href="/onboarding/4">Edit Overrides</a></div></div>'
+        '<table class="resp-table"><thead><tr><th>Scope</th><th>Base URL</th><th>Model</th><th>API Key</th></tr></thead>'
+        f'<tbody>{_masked_llm(cfg)}</tbody></table>'
+    )
+    return layout("settings", body, token, current="settings", sub="Local profile, preferences, and model configuration")
 
 
 def _run_cells(r):
     if not r:
-        return "<td>never</td><td></td>"
+        return '<td data-label="Last Run">Never</td><td data-label="Result" class="meta">Not fetched yet</td>'
     result = f'<span class="chip chip-err">{_e(r["error"])}</span>' if r["error"] else f'{r["count"]} jobs'
-    return f"<td>{local_time(r['ran_at'])}</td><td>{result}</td>"
+    return f'<td data-label="Last Run">{local_time(r["ran_at"])}</td><td data-label="Result">{result}</td>'
 
 
 def _toggle(api, body, on, label):
-    return (f'<input type="checkbox" aria-label="{_a(label)}" data-api="{api}" data-body="{_a(json.dumps(body))}"'
-            f'{" checked" if on else ""}>')
+    return (
+        f'<label class="switch"><input type="checkbox" aria-label="{_a(label)}" data-api="{api}" '
+        f'data-body="{_a(json.dumps(body))}"{" checked" if on else ""}><span>Enabled</span></label>'
+    )
 
 
 def sources(cfg, runs, watches, token=""):
     enabled = cfg["sources"].get("enabled", {})
     boards = "".join(
-        f'<tr><td><a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a></td>'
-        f'<td class="meta">{_e(m.TOS_NOTE)}</td>{_run_cells(runs.get(n))}'
-        f'<td>{_toggle("/api/source/toggle", {"name": n}, enabled.get(n, True), "enable " + m.LABEL)}</td></tr>'
+        f'<tr><td data-label="Source"><a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a></td>'
+        f'<td data-label="Terms" class="meta">{_e(m.TOS_NOTE)}</td>{_run_cells(runs.get(n))}'
+        f'<td data-label="Active" class="cell-actions">{_toggle("/api/source/toggle", {"name": n}, enabled.get(n, True), "Enable " + m.LABEL)}</td></tr>'
         for n, m in SOURCES.items()
     )
     feeds = "".join(
-        f'<tr><td>{_e(f.get("label") or f["url"])}</td><td class="meta">{_e(f["url"])}</td>'
-        f'{_run_cells(runs.get("feed:" + f["url"]))}<td>{_btn("remove", "/api/feed/remove", {"url": f["url"]})}</td></tr>'
+        f'<tr><td data-label="Label">{_e(f.get("label") or f["url"])}</td><td data-label="URL" class="meta">{_e(f["url"])}</td>'
+        f'{_run_cells(runs.get("feed:" + f["url"]))}'
+        f'<td data-label="Actions" class="cell-actions">{_btn("Remove", "/api/feed/remove", {"url": f["url"]}, "danger", "Remove feed " + (f.get("label") or f["url"]) + "?")}</td></tr>'
         for f in cfg["sources"].get("feeds", [])
-    ) or "<tr><td colspan=5>none yet</td></tr>"
+    ) or '<tr><td colspan="5" class="meta">No custom RSS or Atom feeds added yet.</td></tr>'
     watched = "".join(
-        f'<tr><td>{_e(w["company"])}</td><td class="meta">{_e(w["career_url"])}</td><td>{_e(w["kind"])}</td>'
-        f'{_run_cells(runs.get("watch:" + w["company"]))}'
-        f'<td>{_toggle("/api/watch/toggle", {"id": w["id"]}, w["enabled"], "enable " + w["company"])}'
-        f'{_btn("remove", "/api/watch/remove", {"id": w["id"]})}</td></tr>'
+        f'<tr><td data-label="Company">{_e(w["company"])}</td><td data-label="Careers Page" class="meta">{_e(w["career_url"])}</td>'
+        f'<td data-label="ATS">{_e(w["kind"])}</td>{_run_cells(runs.get("watch:" + w["company"]))}'
+        f'<td data-label="Actions" class="cell-actions"><div class="actions">'
+        f'{_toggle("/api/watch/toggle", {"id": w["id"]}, w["enabled"], "Enable " + w["company"])}'
+        f'{_btn("Remove", "/api/watch/remove", {"id": w["id"]}, "danger", "Stop watching " + w["company"] + "?")}</div></td></tr>'
         for w in watches
-    ) or "<tr><td colspan=6>none yet</td></tr>"
+    ) or '<tr><td colspan="6" class="meta">No company career pages watched yet.</td></tr>'
     body = (
-        "<h2>Job boards</h2><table><tr><th>source</th><th>terms</th><th>last run</th><th>result</th><th>on</th></tr>"
-        f"{boards}</table>{_btn('fetch now', '/api/fetch', {}, 'primary')}"
-        "<h2>Your feeds</h2><table><tr><th>label</th><th>url</th><th>last run</th><th>result</th><th></th></tr>"
-        f"{feeds}</table>"
-        '<form data-api="/api/feed/add"><label>Feed URL<input type="url" name="url" required></label>'
-        '<label>Label<input type="text" name="label"></label><button type="submit">add feed</button></form>'
-        "<h2>Watched companies</h2><table><tr><th>company</th><th>careers page</th><th>kind</th><th>last run</th>"
-        f"<th>result</th><th></th></tr>{watched}</table>"
-        '<form data-api="/api/watch/add"><label>Company<input type="text" name="company" required></label>'
-        '<label>Careers page URL<input type="url" name="career_url" required>'
-        '<small class="meta">Greenhouse, Lever, Ashby and similar boards are detected automatically</small></label>'
-        '<button type="submit">watch</button></form>'
+        '<div class="toolbar-row"><h2>Public Job Boards</h2>'
+        f'<div class="actions">{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}</div></div>'
+        '<table class="resp-table"><thead><tr><th>Source</th><th>Terms</th><th>Last Run</th><th>Result</th><th>Status</th></tr></thead>'
+        f'<tbody>{boards}</tbody></table>'
+        "<h2>Custom RSS &amp; Atom Feeds</h2>"
+        '<table class="resp-table"><thead><tr><th>Label</th><th>URL</th><th>Last Run</th><th>Result</th><th>Actions</th></tr></thead>'
+        f'<tbody>{feeds}</tbody></table>'
+        '<form data-api="/api/feed/add"><div class="form-grid">'
+        '<label>Feed URL<input type="url" name="url" required placeholder="https://example.com/jobs.rss…" autocomplete="off"></label>'
+        '<label>Display label (optional)<input type="text" name="label" placeholder="e.g. Golang Weekly…" autocomplete="off"></label>'
+        '</div><button type="submit">Add RSS Feed</button></form>'
+        "<h2>Watched Company Career Pages</h2>"
+        '<table class="resp-table"><thead><tr><th>Company</th><th>Careers Page</th><th>ATS</th><th>Last Run</th><th>Result</th><th>Actions</th></tr></thead>'
+        f'<tbody>{watched}</tbody></table>'
+        '<form data-api="/api/watch/add"><div class="form-grid">'
+        '<label>Company name<input type="text" name="company" required placeholder="e.g. Linear…" autocomplete="off"></label>'
+        '<label>Careers page URL<input type="url" name="career_url" required placeholder="https://boards.greenhouse.io/…" autocomplete="off">'
+        '<small class="meta">Greenhouse, Lever, Ashby, Workable, Recruitee, and Personio boards are detected automatically.</small></label>'
+        '</div><button type="submit">Watch Company</button></form>'
     )
-    return layout("sources", body, token, current="sources")
+    return layout("sources", body, token, current="sources", sub="Manage job boards, RSS feeds, and company career pages")
