@@ -1,0 +1,71 @@
+import pytest
+
+from offerbound import db, llm, normalize, pipeline, sources, watch
+from offerbound.config import DEFAULTS
+
+CFG = {
+    "profile": {**DEFAULTS["profile"], "location_country": "Indonesia", "work_authorization": ["Indonesia"]},
+    "preferences": dict(DEFAULTS["preferences"]),
+    "llm": DEFAULTS["llm"],
+    "sources": {"enabled": {}, "feeds": []},
+}
+
+
+@pytest.fixture
+def conn():
+    c = db.connect()
+    yield c
+    c.close()
+
+
+def _job(company, title, source="remotive", **kw):
+    return normalize.Job(fingerprint=normalize.make_fingerprint(company, title), source=source,
+                         company=company, title=title, location="Worldwide", remote_type="remote", **kw)
+
+
+@pytest.fixture
+def stub_sources(monkeypatch):
+    board = [_job("Acme", "Backend Engineer", description="We offer visa sponsorship"),
+             _job("Acme", "Engineering Intern")]
+    watched = [_job("Globex", "Platform Engineer", source="watch:Globex")]
+    monkeypatch.setattr(sources, "fetch_enabled", lambda conn, cfg: list(board))
+    monkeypatch.setattr(watch, "fetch_watched", lambda conn: list(watched))
+
+
+def test_run_fetch_counts(conn, stub_sources):
+    r = pipeline.run_fetch(conn, CFG)
+    assert (r.fetched, r.screened_out, r.inserted, r.updated, r.errors) == (3, 1, 2, 0, [])
+    titles = {row["title"] for row in conn.execute("SELECT title FROM jobs")}
+    assert titles == {"Backend Engineer", "Platform Engineer"}
+
+
+def test_run_fetch_updates_on_second_run(conn, stub_sources):
+    pipeline.run_fetch(conn, CFG)
+    r = pipeline.run_fetch(conn, CFG)
+    assert (r.inserted, r.updated) == (0, 2)
+
+
+def test_run_fetch_dedupes(conn, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_enabled", lambda conn, cfg: [_job("Acme", "Backend Engineer")] * 2)
+    monkeypatch.setattr(watch, "fetch_watched", lambda conn: [_job("Acme", "Backend Engineer")])
+    r = pipeline.run_fetch(conn, CFG)
+    assert (r.fetched, r.inserted, r.updated) == (3, 1, 0)
+
+
+def test_run_fetch_sets_sponsor_signal(conn, stub_sources):
+    pipeline.run_fetch(conn, CFG)
+    row = conn.execute("SELECT sponsor_signal FROM jobs WHERE title = 'Backend Engineer'").fetchone()
+    assert row["sponsor_signal"] == "text"
+
+
+def test_run_fetch_reports_source_errors(conn, stub_sources):
+    db.record_source_run(conn, "remoteok", False, 0, "HTTPError: 503")
+    db.record_source_run(conn, "remotive", True, 3, None)
+    assert pipeline.run_fetch(conn, CFG).errors == ["remoteok: HTTPError: 503"]
+
+
+def test_run_daily_ranks(conn, stub_sources, monkeypatch):
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **k: {"score": 70, "reason": "fine"})
+    r = pipeline.run_daily(conn, CFG)
+    assert r.inserted == 2
+    assert conn.execute("SELECT count(*) FROM jobs WHERE score = 70").fetchone()[0] == 2
