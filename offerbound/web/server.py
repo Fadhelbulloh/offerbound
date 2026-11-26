@@ -152,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
             target = _safe_child(paths.file("out"), path[5:])
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"),
                               extra={"Content-Security-Policy": "sandbox"})
+        if path == "/favicon.ico":
+            return self._send(204, "", "image/x-icon")
         if path.startswith("/static/"):
             target = _safe_child(Path(str(_STATIC)), path[8:])
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"))
