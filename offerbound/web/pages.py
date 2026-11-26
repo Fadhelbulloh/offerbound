@@ -46,6 +46,7 @@ _JS = """
 var meta=document.querySelector('meta[name=ob-token]');
 var tok=meta?meta.content:'';
 var bar=document.getElementById('live-status');
+var qsa=document.querySelectorAll?function(s,root){return (root||document).querySelectorAll(s);}:function(){return [];};
 function announce(msg,kind,links){
   if(!bar)return;
   bar.className='status-bar'+(kind?' '+kind:'');
@@ -79,6 +80,96 @@ function doneLinks(res,jobId){
   }
   if(jobId)links.push({href:'/job/'+encodeURIComponent(jobId),label:'View Job',blank:false});
   return links.filter(Boolean);
+}
+function syncThemeUI(){
+  var de=document.documentElement;
+  if(!de||!de.dataset)return;
+  var dark=de.dataset.theme==='dark';
+  qsa('[data-theme-toggle]').forEach(function(btn){
+    if(btn.setAttribute)btn.setAttribute('aria-pressed',dark?'true':'false');
+    var lbl=btn.querySelector?btn.querySelector('[data-theme-label]'):null;
+    if(lbl)lbl.textContent=dark?'Light mode':'Dark mode';
+  });
+}
+function toggleTheme(){
+  var de=document.documentElement;
+  if(!de||!de.dataset)return;
+  var next=de.dataset.theme==='dark'?'light':'dark';
+  de.setAttribute('data-theme',next);
+  try{if(typeof localStorage!=='undefined')localStorage.setItem('ob-theme',next);}catch(e){}
+  syncThemeUI();
+}
+syncThemeUI();
+function setDrawer(open){
+  var sb=document.getElementById('app-sidebar');
+  var bd=document.querySelector('[data-drawer-close]');
+  if(sb)sb.classList.toggle('is-open',open);
+  if(bd)bd.hidden=!open;
+  qsa('[data-drawer-toggle]').forEach(function(b){if(b.setAttribute)b.setAttribute('aria-expanded',open?'true':'false');});
+}
+function updateUnseenCounts(n){
+  if(typeof n!=='number')return;
+  qsa('[data-unseen-badge]').forEach(function(el){
+    el.textContent=n+' new';
+    el.hidden=n<=0;
+  });
+  qsa('[data-unseen-summary]').forEach(function(el){
+    el.textContent=n+' unseen';
+  });
+  qsa('[data-mark-all-seen]').forEach(function(el){
+    el.hidden=n<=0;
+  });
+}
+function applySeenUI(id,seen,unseenDigest){
+  var sid=String(id);
+  var row=document.querySelector('[data-select-job="'+sid+'"]');
+  if(row){
+    row.dataset.seen=seen?'1':'0';
+    if(row.classList)row.classList.toggle('is-seen',seen);
+  }
+  var panel=document.querySelector('[data-job-panel="'+sid+'"]');
+  var root=panel||document;
+  var lbl=root.querySelector?root.querySelector('[data-seen-label]'):null;
+  if(lbl){
+    var posted=lbl.dataset&&lbl.dataset.posted?(' · '+lbl.dataset.posted):'';
+    lbl.textContent=(seen?'Seen just now':'Unseen role')+posted;
+  }
+  var btn=root.querySelector?root.querySelector('[data-toggle-seen]'):null;
+  if(btn){
+    btn.dataset.nextSeen=seen?'0':'1';
+    btn.textContent=seen?'Mark unread':'Mark seen';
+  }
+  var rows=qsa('[data-select-job]');
+  if(rows&&rows.length){
+    var u=0,s=0;
+    rows.forEach(function(r){if(r.dataset&&r.dataset.seen==='1')s++;else u++;});
+    qsa('[data-group-count="unseen"]').forEach(function(el){el.textContent=String(u);});
+    qsa('[data-group-count="seen"]').forEach(function(el){el.textContent=String(s);});
+  }
+  if(typeof unseenDigest==='number')updateUnseenCounts(unseenDigest);
+}
+function sendSeen(id,seen,btn){
+  if(btn)btn.disabled=true;
+  return fetch('/api/seen',{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify({id:Number(id),seen:!!seen})})
+  .then(function(r){return r.json()}).then(function(j){
+    if(btn)btn.disabled=false;
+    if(j&&j.ok){applySeenUI(id,!!j.seen,j.unseen_digest);}
+    return j;
+  }).catch(function(){if(btn)btn.disabled=false;});
+}
+function selectJob(row){
+  var id=row.dataset.selectJob;
+  qsa('[data-select-job]').forEach(function(r){if(r.classList)r.classList.toggle('is-selected',r===row);});
+  var activePanel=null;
+  qsa('[data-job-panel]').forEach(function(p){
+    var match=p.dataset&&p.dataset.jobPanel===id;
+    p.hidden=!match;
+    if(match)activePanel=p;
+  });
+  if(activePanel&&typeof window!=='undefined'&&window.innerWidth<1024&&activePanel.scrollIntoView){
+    activePanel.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  if(row.dataset.seen==='0'){sendSeen(id,true,null);}
 }
 function poll(id,b,old,api,body){
   fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
@@ -121,6 +212,35 @@ function call(api,body,b){
   });
 }
 document.addEventListener('click',function(e){
+  if(!e.target||!e.target.closest)return;
+  var themeBtn=e.target.closest('[data-theme-toggle]');
+  if(themeBtn){toggleTheme();return;}
+  var drawerBtn=e.target.closest('[data-drawer-toggle]');
+  if(drawerBtn){
+    var sb=document.getElementById('app-sidebar');
+    setDrawer(!(sb&&sb.classList&&sb.classList.contains('is-open')));
+    return;
+  }
+  if(e.target.closest('[data-drawer-close]')){setDrawer(false);return;}
+  var sel=e.target.closest('[data-select-job]');
+  if(sel){selectJob(sel);return;}
+  var tSeen=e.target.closest('[data-toggle-seen]');
+  if(tSeen){sendSeen(tSeen.dataset.toggleSeen,tSeen.dataset.nextSeen==='1',tSeen);return;}
+  var allSeen=e.target.closest('[data-mark-all-seen]');
+  if(allSeen){
+    allSeen.disabled=true;
+    var ids=JSON.parse(allSeen.dataset.ids||'[]');
+    fetch('/api/seen/all',{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify({ids:ids})})
+    .then(function(r){return r.json()}).then(function(j){
+      allSeen.disabled=false;
+      if(j&&j.ok){
+        qsa('[data-select-job]').forEach(function(r){applySeenUI(r.dataset.selectJob,true,null);});
+        updateUnseenCounts(j.unseen_digest);
+        announce('All digest roles marked as seen.','is-ok');
+      }
+    }).catch(function(){allSeen.disabled=false;});
+    return;
+  }
   var saveKeys=e.target.closest('button[data-source-keys]');
   if(saveKeys){
     var fields=saveKeys.closest('[data-source-key-fields]'),keyBody={name:saveKeys.dataset.sourceKeys};
@@ -161,6 +281,24 @@ document.addEventListener('click',function(e){
   if(!b)return;
   if(b.dataset.confirm&&!window.confirm(b.dataset.confirm))return;
   call(b.dataset.api,JSON.parse(b.dataset.body||'{}'),b);
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'){setDrawer(false);return;}
+  var tag=e.target&&e.target.tagName;
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(e.key==='j'||e.key==='k'||e.key==='ArrowDown'||e.key==='ArrowUp'){
+    var items=Array.prototype.slice.call(qsa('[data-select-job]'));
+    if(!items.length)return;
+    var idx=-1;
+    items.forEach(function(it,i){if(it.classList&&it.classList.contains('is-selected'))idx=i;});
+    var step=(e.key==='j'||e.key==='ArrowDown')?1:-1;
+    var next=items[Math.max(0,Math.min(items.length-1,(idx<0?0:idx+step)))];
+    if(next&&next!==items[idx]){
+      e.preventDefault();
+      selectJob(next);
+      if(next.focus)next.focus();
+    }
+  }
 });
 document.addEventListener('change',function(e){
   var c=e.target.closest('input[data-api]');
@@ -280,10 +418,28 @@ function pollTasks(){
 }
 document.addEventListener('visibilitychange',function(){if(document.hidden)clearTimeout(tasksTimer);else pollTasks();});
 pollTasks();
-var fd=document.querySelector('details.filter-disclosure');
-if(fd&&window.innerWidth<=860&&fd.dataset.hasFilters==='0')fd.removeAttribute('open');
 })();
 """
+
+
+_THEME_INIT = (
+    "<script>(function(){try{var t=localStorage.getItem('ob-theme');"
+    "if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>"
+)
+_FONTS_LINK = (
+    '<link rel="preconnect" href="https://fonts.googleapis.com">'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+    '<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">'
+)
+_BRAND_HTML = (
+    '<a class="brand" href="/">'
+    '<span class="brand-mark" aria-hidden="true">'
+    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none">'
+    '<path d="M2.5 8.5L7.5 3.5L13.5 2.5L12.5 8.5L7.5 13.5L2.5 8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'
+    '<circle cx="8" cy="8" r="1.35" fill="currentColor"/>'
+    '</svg></span>'
+    '<span class="brand-word">offerbound</span></a>'
+)
 
 
 def _a(v):
@@ -294,14 +450,85 @@ def _e(v):
     return escape(str(v or ""), quote=False)
 
 
-def local_time(iso):
+def _parse_local(iso):
     try:
         dt = datetime.fromisoformat(iso)
     except (TypeError, ValueError):
-        return ""
+        return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+    return dt.astimezone()
+
+
+def local_time(iso):
+    dt = _parse_local(iso)
+    return dt.strftime("%Y-%m-%d %H:%M") if dt else ""
+
+
+def format_stamp(iso, now=None):
+    dt = _parse_local(iso)
+    if dt is None:
+        return ""
+    ref = (now or datetime.now().astimezone()).astimezone()
+    delta_days = (ref.date() - dt.date()).days
+    if delta_days == 0:
+        return f"Today · {dt:%H:%M}"
+    if delta_days == 1:
+        return f"Yesterday · {dt:%H:%M}"
+    if dt.year == ref.year:
+        return f"{dt.day} {dt:%b} · {dt:%H:%M}"
+    return f"{dt.day} {dt:%b %Y} · {dt:%H:%M}"
+
+
+def job_stamp(row, now=None):
+    if row["posted_at"]:
+        short = format_stamp(row["posted_at"], now=now)
+        if short:
+            return f"Posted {short}", f"Posted {local_time(row['posted_at'])}"
+    if row["first_seen"]:
+        short = format_stamp(row["first_seen"], now=now)
+        if short:
+            return f"Fetched {short}", f"Fetched {local_time(row['first_seen'])}"
+    return "", ""
+
+
+def _unavailable_text(row):
+    if "unavailable" not in row.keys() or not row["unavailable"]:
+        return ""
+    return "No longer available" if row["unavailable"] == 1 else "Availability unconfirmed"
+
+
+def _via_html(row, cfg=None):
+    link = row["source_url"] or row["url"]
+    via = f"via {_e(source_label(row['source'], cfg))}"
+    return f'<a href="{_a(link)}" target="_blank" rel="noopener">{via}</a>' if link else via
+
+
+def _score_pill(score, full=False):
+    if score is None:
+        return '<span class="score-pill is-unranked tnum">—</span>'
+    cls = " is-fire" if score >= 85 else (" is-good" if score >= 75 else "")
+    suffix = " / 100" if full else ""
+    return f'<span class="score-pill{cls} tnum">{score}{suffix}</span>'
+
+
+def _seen_bar(row, now=None):
+    is_seen = bool("seen_at" in row.keys() and row["seen_at"])
+    stamp_short, _ = job_stamp(row, now=now)
+    if is_seen:
+        seen_s = format_stamp(row["seen_at"], now=now)
+        state_txt = f"Seen {seen_s}" if seen_s else "Seen"
+    else:
+        state_txt = "Unseen role"
+    full_txt = f"{state_txt} · {stamp_short}" if stamp_short else state_txt
+    next_val = "0" if is_seen else "1"
+    btn_txt = "Mark unread" if is_seen else "Mark seen"
+    return (
+        f'<div class="seen-bar">'
+        f'<span class="seen-bar-text tnum" data-seen-label="{row["id"]}" data-posted="{_a(stamp_short)}">{_e(full_txt)}</span>'
+        f'<button type="button" class="btn-sm" data-toggle-seen="{row["id"]}" data-next-seen="{next_val}">{btn_txt}</button>'
+        f'</div>'
+    )
 
 
 def source_label(source, cfg=None):
@@ -321,28 +548,91 @@ def source_label(source, cfg=None):
     return source or "Unknown"
 
 
-def layout(title, body, token, current="", sub="", onboarding_mode=False):
-    if onboarding_mode:
-        nav_html = '<div class="meta">Guided setup</div>'
-    else:
-        items = "".join(
-            f'<a href="{h}" aria-current="page">{label}</a>' if key == current else f'<a href="{h}">{label}</a>'
-            for key, label, h in _NAV
-        )
-        nav_html = f'<nav aria-label="Primary">{items}</nav>'
+def _theme_toggle_btn():
     return (
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">'
+        '<span class="theme-dot" aria-hidden="true"></span>'
+        '<span data-theme-label>Dark mode</span></button>'
+    )
+
+
+def _nav_badge(key, nav):
+    if not nav:
+        return ""
+    if key == "digest":
+        n = nav.get("unseen_digest", 0)
+        return f'<span class="nav-badge tnum" data-unseen-badge{" hidden" if n <= 0 else ""}>{n} new</span>'
+    if key == "all":
+        return f'<span class="nav-count tnum">{nav.get("all_count", 0)}</span>'
+    if key == "applied":
+        return f'<span class="nav-count tnum">{nav.get("applied_count", 0)}</span>'
+    return ""
+
+
+def layout(title, body, token, current="", sub="", onboarding_mode=False, nav=None, topbar=""):
+    head = (
+        '<!DOCTYPE html><html lang="en" data-theme="light"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta name="theme-color" content="#1a1e1d">'
-        f'<meta name="ob-token" content="{_a(token)}"><title>offerbound {_e(title)}</title>'
+        '<meta name="theme-color" content="#f4f5f7">'
+        f'<meta name="ob-token" content="{_a(token)}"><title>offerbound · {_e(title)}</title>'
+        f'{_THEME_INIT}{_FONTS_LINK}'
         '<link rel="stylesheet" href="/static/style.css"></head><body>'
         '<a class="skip-link" href="#main-content">Skip to content</a>'
-        f'<header><div class="header-inner"><div class="brand-block"><h1>offerbound {_e(title)}</h1>'
-        f'<div class="meta">{_e(sub)}</div></div>{nav_html}</div></header>'
-        f'<main id="main-content"><div id="live-status" class="status-bar" role="status" aria-live="polite" hidden></div>'
-        f'{body}</main><div id="task-bar" class="task-bar" role="status" aria-live="polite" hidden></div>'
+    )
+    tail = (
+        '<div id="task-bar" class="task-bar" role="status" aria-live="polite" hidden></div>'
         f'<script>{_JS}</script></body></html>'
     )
+    if onboarding_mode:
+        return (
+            head
+            + f'<header class="onb-header"><div class="onb-header-inner">{_BRAND_HTML}'
+            f'<div class="onb-header-right"><span class="meta">Guided setup</span>{_theme_toggle_btn()}</div></div></header>'
+            f'<main id="main-content" class="onb-main">'
+            '<div id="live-status" class="status-bar" role="status" aria-live="polite" hidden></div>'
+            f'{body}</main>'
+            + tail
+        )
+
+    nav_links = "".join(
+        f'<a href="{h}" class="nav-item"{" aria-current=\"page\"" if key == current else ""}>'
+        f'<span>{label}</span>{_nav_badge(key, nav)}</a>'
+        for key, label, h in _NAV
+    )
+    now_local = datetime.now().astimezone()
+    today_full = now_local.strftime("%a, %d %b %Y")
+    if nav and nav.get("last_fetch_at"):
+        ft = format_stamp(nav["last_fetch_at"], now=now_local)
+        ok, tot = nav.get("sources_ok", 0), nav.get("sources_total", 0)
+        fetch_line = f"Fetched {ft} · {ok}/{tot} ok"
+    else:
+        fetch_line = "No fetch run yet"
+    unseen_n = (nav or {}).get("unseen_digest", 0)
+    mobile_badge = f'<span class="nav-badge tnum" data-unseen-badge{" hidden" if unseen_n <= 0 else ""}>{unseen_n} new</span>'
+    default_topbar = (
+        topbar if topbar else (
+            f'<header class="page-topbar"><div class="topbar-left"><h1>{_e(title.title())}</h1>'
+            f'{f"<span class=\"topbar-sub\">{_e(sub)}</span>" if sub else ""}</div></header>'
+        )
+    )
+    shell = (
+        '<div class="mobile-bar">'
+        '<button type="button" class="menu-toggle" data-drawer-toggle aria-expanded="false" aria-controls="app-sidebar" aria-label="Toggle navigation">'
+        '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">'
+        '<path d="M2.5 4.5H15.5M2.5 9H15.5M2.5 13.5H15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+        f'</button>{_BRAND_HTML}{mobile_badge}</div>'
+        '<div class="drawer-backdrop" data-drawer-close hidden></div>'
+        '<div class="app-shell">'
+        f'<aside id="app-sidebar" class="sidebar"><div class="sidebar-brand">{_BRAND_HTML}</div>'
+        f'<nav class="sidebar-nav" aria-label="Primary">{nav_links}</nav>'
+        f'<div class="sidebar-foot tnum"><div class="foot-date">{_e(today_full)}</div>'
+        f'<div class="foot-meta">{_e(fetch_line)}</div>{_theme_toggle_btn()}</div></aside>'
+        f'<div class="workspace-col">{default_topbar}'
+        '<main id="main-content" class="workspace-body">'
+        '<div id="live-status" class="status-bar" role="status" aria-live="polite" hidden></div>'
+        f'{body}</main></div></div>'
+    )
+    return head + shell + tail
 
 
 def _btn(label, api, body, cls="", confirm=""):
@@ -361,17 +651,20 @@ def _chips(row):
         label, cls = _ELIG[elig]
         chips.append(f'<span class="chip {cls}">{label}</span>')
     if row["salary_text"]:
-        chips.append(f'<span class="chip chip-sal">{_e(row["salary_text"])}</span>')
+        chips.append(f'<span class="chip chip-sal tnum">{_e(row["salary_text"])}</span>')
     if row["lane"]:
         chips.append(f'<span class="chip chip-lane">{_e(_LANES.get(row["lane"], row["lane"]))}</span>')
     if row["sponsor_signal"]:
         chips.append(f'<span class="chip chip-muted">Sponsor: {_e(row["sponsor_signal"])}</span>')
+    unavail = _unavailable_text(row)
+    if unavail:
+        chips.append(f'<span class="chip chip-err">{_e(unavail)}</span>')
     return f'<div class="signal-chips">{"".join(chips)}</div>' if chips else ""
 
 
 def _status_buttons(row, statuses):
     return [
-        _btn(_STATUS_LABELS.get(s, s.title()), "/api/status", {"id": row["id"], "status": s}, f"stage-btn-{s}")
+        _btn(_STATUS_LABELS.get(s, s.title()), "/api/status", {"id": row["id"], "status": s}, f"btn-sec stage-btn-{s}")
         for s in statuses if s != row["status"]
     ]
 
@@ -381,24 +674,23 @@ def card(row, cfg=None, applied_page=False, detail_page=False):
     high = score is not None and score >= 75
     stage_cls = f' stage-{row["status"]}' if row["status"] in ("shortlist", "applied", "screening", "offer", "rejected") else ""
     cls = f"card{stage_cls}" if applied_page else (f"card job-card high{stage_cls}" if high else f"card job-card{stage_cls}")
-    score_html = f'<span class="score{" score-high" if high else ""}">{"unranked" if score is None else score}</span>'
-    link = row["source_url"] or row["url"]
-    via = f"via {_e(source_label(row['source'], cfg))}"
-    if link:
-        via = f'<a href="{_a(link)}" target="_blank" rel="noopener">{via}</a>'
+    score_html = _score_pill(score)
+    via = _via_html(row, cfg)
     tags = [f'#{row["id"]}', via, f'status: {_e(row["status"])}']
-    if "unavailable" in row.keys() and row["unavailable"]:
-        tags.append("No longer available" if row["unavailable"] == 1 else "Availability unconfirmed")
-    if row["posted_at"] and local_time(row["posted_at"]):
-        tags.append("posted " + local_time(row["posted_at"]))
+    unavail = _unavailable_text(row)
+    if unavail:
+        tags.append(unavail)
+    stamp_short, stamp_full = job_stamp(row)
+    if stamp_short:
+        tags.append(f'<span title="{_a(stamp_full)}">{_e(stamp_short)}</span>')
     if applied_page and row["applied_at"]:
         tags.append("applied " + local_time(row["applied_at"]))
     actions = []
     if not detail_page:
-        actions.append(f'<a href="/job/{row["id"]}">View Details</a>')
+        actions.append(f'<a class="btn-sec" href="/job/{row["id"]}">View Details</a>')
     if row["url"]:
-        actions.append(f'<a href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting</a>')
-    actions.append(_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "primary"))
+        actions.append(f'<a class="btn-sec" href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting</a>')
+    actions.append(_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "btn-dark"))
     if detail_page:
         target_statuses = db.STATUSES
     elif applied_page:
@@ -413,45 +705,155 @@ def card(row, cfg=None, applied_page=False, detail_page=False):
     return (
         f'<article class="{cls}"><div class="row"><span class="title">{title_html}</span>{score_html}</div>'
         f'<div class="company">{_e(row["company"])}{loc}</div>{_chips(row)}{reason}{evidence}'
-        f'<div class="card-foot"><div class="tags">{" · ".join(tags)}</div>'
+        f'<div class="card-foot"><div class="tags tnum">{" · ".join(tags)}</div>'
         f'<div class="actions">{"".join(actions)}</div></div></article>'
     )
 
 
 def _add_job_box():
     return (
-        '<details class="disclosure add-job"><summary>Add a job manually (URL or pasted description)</summary>'
-        '<form data-api="/api/add">'
+        '<details class="add-job"><summary><span class="add-job-plus" aria-hidden="true">+</span> Add a job manually (URL or pasted description)</summary>'
+        '<form data-api="/api/add" class="add-job-form">'
         '<label>Public job URL (optional)<input type="url" name="url" placeholder="https://boards.greenhouse.io/…" autocomplete="off">'
         '<small class="meta">For LinkedIn or Wellfound roles, leave URL blank or include it alongside the pasted posting text below (those sites block automated fetching).</small></label>'
-        '<label>Or paste the full job posting text<textarea name="text" rows="5" placeholder="Paste role title, company, and requirements…"></textarea></label>'
-        '<button type="submit" class="primary">Add Job</button></form></details>'
+        '<label>Or paste the full job posting text<textarea name="text" rows="4" placeholder="Paste role title, company, and requirements…"></textarea></label>'
+        '<div class="actions"><button type="submit" class="btn-primary">Add Job</button></div></form></details>'
+    )
+
+
+def _inbox_row(row, cfg, selected_id, now):
+    is_seen = bool("seen_at" in row.keys() and row["seen_at"])
+    is_sel = row["id"] == selected_id
+    cls = "inbox-item" + (" is-seen" if is_seen else "") + (" is-selected" if is_sel else "")
+    stamp_short, stamp_full = job_stamp(row, now=now)
+    meta_bits = [_e(row["company"])]
+    if row["location"]:
+        meta_bits.append(_e(row["location"]))
+    if row["salary_text"]:
+        meta_bits.append(f'<span class="inline-sal tnum">{_e(row["salary_text"])}</span>')
+    time_bits = []
+    if stamp_short:
+        time_bits.append(f'<span title="{_a(stamp_full)}">{_e(stamp_short)}</span>')
+    time_bits.append(f'via {_e(source_label(row["source"], cfg))}')
+    unavail = _unavailable_text(row)
+    if unavail:
+        time_bits.append(_e(unavail))
+    return (
+        f'<button type="button" class="{cls}" data-select-job="{row["id"]}" data-seen="{"1" if is_seen else "0"}">'
+        f'<span class="inbox-item-body">'
+        f'<span class="inbox-item-title"><span class="unseen-dot" aria-hidden="true"></span><span>{_e(row["title"])}</span></span>'
+        f'<span class="inbox-item-co">{" · ".join(meta_bits)}</span>'
+        f'<span class="inbox-item-time tnum">{" · ".join(time_bits)}</span>'
+        f'</span>{_score_pill(row["score"])}</button>'
+    )
+
+
+def _inbox_detail(row, cfg, selected_id, now):
+    hidden = "" if row["id"] == selected_id else " hidden"
+    stamp_short, stamp_full = job_stamp(row, now=now)
+    loc = f' · {_e(row["location"])}' if row["location"] else ""
+    elig = (row["eligibility"] or "").lower()
+    elig_html = f'<span class="chip {_ELIG[elig][1]}">{_ELIG[elig][0]}</span>' if elig in _ELIG else ""
+    lane_html = _e(_LANES.get(row["lane"], row["lane"])) if row["lane"] else ""
+    visa_parts = [x for x in (elig_html, lane_html) if x]
+    if row["sponsor_signal"]:
+        visa_parts.append(f'<span class="meta">Sponsor: {_e(row["sponsor_signal"])}</span>')
+    visa_val = " ".join(visa_parts) or '<span class="meta">Not specified</span>'
+    sal_val = f'<strong class="inline-sal tnum">{_e(row["salary_text"])}</strong>' if row["salary_text"] else '<span class="meta">Not listed</span>'
+    unavail = _unavailable_text(row)
+    unavail_html = f'<p class="chip chip-err">{_e(unavail)}</p>' if unavail else ""
+    reason_html = f'<div class="detail-section"><h3>Match summary</h3><p class="detail-why">{_e(row["reason"])}</p></div>' if row["reason"] else ""
+    ev_html = f'<blockquote class="evidence-quote"><strong>Evidence:</strong> {_e(row["evidence"])}</blockquote>' if row["evidence"] else ""
+    actions = [_btn("Tailor CV", "/api/tailor", {"id": row["id"]}, "btn-dark")]
+    actions += _status_buttons(row, ("shortlist", "applied", "rejected"))
+    if row["url"]:
+        actions.append(f'<a class="btn-sec" href="{_a(row["url"])}" target="_blank" rel="noopener">Open Posting ↗</a>')
+    actions.append(f'<a class="btn-ghost" href="/job/{row["id"]}">Full Page &amp; Q&amp;A →</a>')
+    return (
+        f'<article class="inbox-detail" data-job-panel="{row["id"]}"{hidden}>'
+        f'<div class="detail-head"><div><h2><a href="/job/{row["id"]}">{_e(row["title"])}</a></h2>'
+        f'<div class="detail-co">{_e(row["company"])}{loc}</div></div>{_score_pill(row["score"], full=True)}</div>'
+        f'{_seen_bar(row, now=now)}{unavail_html}'
+        f'<dl class="fact-strip tnum">'
+        f'<div><dt>Timing</dt><dd title="{_a(stamp_full)}">{_e(stamp_short or "Unknown")}</dd></div>'
+        f'<div><dt>Salary</dt><dd>{sal_val}</dd></div>'
+        f'<div><dt>Visa &amp; Setup</dt><dd>{visa_val}</dd></div>'
+        f'<div><dt>Source</dt><dd>{_via_html(row, cfg)} <span class="meta">#{row["id"]}</span></dd></div>'
+        f'</dl>'
+        f'{reason_html}{ev_html}'
+        f'<div class="detail-actions">{"".join(actions)}</div></article>'
     )
 
 
 def digest(rows, window_label, cfg=None, token="", title="digest", notice="", shortlist_count=0, poll_task=None, nav=None, selected_id=None):
-    empty = (
-        '<div class="empty-state">'
-        '<p>No new jobs matched your digest score threshold in the last 24 hours.</p>'
-        '<div class="actions">'
-        f'{_btn("Fetch Jobs Now", "/api/fetch", {}, "primary")}'
-        '<a href="/all">Browse All Jobs</a>'
-        '<a href="/onboarding/2">Adjust Preferences</a>'
-        '</div></div>'
+    now = datetime.now().astimezone()
+    unseen_rows = [r for r in rows if not ("seen_at" in r.keys() and r["seen_at"])]
+    seen_rows = [r for r in rows if "seen_at" in r.keys() and r["seen_at"]]
+    ordered = unseen_rows + seen_rows
+    valid_ids = {r["id"] for r in ordered}
+    if selected_id not in valid_ids:
+        selected_id = ordered[0]["id"] if ordered else None
+
+    scores = [r["score"] for r in rows if r["score"] is not None]
+    top_score = max(scores) if scores else None
+    today_short = now.strftime("%a, %d %b")
+    today_dm = f"{now.day} {now:%b}"
+
+    top_chip = (
+        f'<span class="metric-chip tnum{" is-fire" if top_score >= 85 else ""}">Top match <b>{top_score}</b></span>'
+        if top_score is not None else ""
     )
-    cards = "".join(card(r, cfg) for r in rows) or empty
+    shortlist_link = (
+        f'<a class="btn-ghost tnum" href="/all?status=shortlist">Shortlist ({shortlist_count})</a>'
+        if shortlist_count else '<a class="btn-ghost" href="/all?status=shortlist">Shortlist</a>'
+    )
+    mark_all_btn = (
+        f'<button type="button" class="btn-ghost" data-mark-all-seen '
+        f'data-ids="{_a(json.dumps([r["id"] for r in rows]))}"{" hidden" if not unseen_rows else ""}>Mark all seen</button>'
+    )
+    topbar = (
+        '<header class="page-topbar">'
+        f'<div class="topbar-left"><h1>Today\'s Digest</h1>'
+        f'<span class="topbar-sub tnum">{_e(today_short)} · <span data-unseen-summary>{len(unseen_rows)} unseen</span> · {len(rows)} in {_e(window_label)}</span></div>'
+        f'<div class="topbar-right">{top_chip}{shortlist_link}{mark_all_btn}{_btn("Fetch Jobs", "/api/fetch", {}, "btn-primary")}</div>'
+        '</header>'
+    )
+
     poll_attr = f' data-poll-task="{_a(poll_task)}"' if poll_task else ""
     note = f'<p class="notice" role="status"{poll_attr}>{_e(notice)}</p>' if notice else ""
-    shortlist_link = (
-        f'<a class="btn" href="/all?status=shortlist">Shortlisted ({shortlist_count})</a>'
-        if shortlist_count else '<a class="btn" href="/all?status=shortlist">View Shortlist</a>'
-    )
-    toolbar = (
-        f'<div class="toolbar-row"><h2>{_e(window_label)}</h2>'
-        f'<div class="actions">{shortlist_link}{_btn("Fetch Jobs Now", "/api/fetch", {})}</div></div>'
-    )
-    return layout(title, f"{note}{_add_job_box()}{toolbar}{cards}", token, current=title,
-                  sub=f"{len(rows)} jobs, {window_label}")
+
+    if ordered:
+        unseen_sec = (
+            f'<div class="inbox-group" data-group="unseen">'
+            f'<div class="inbox-group-head"><span>UNSEEN TODAY · <span class="tnum" data-group-count="unseen">{len(unseen_rows)}</span></span>'
+            f'<span class="tnum">{_e(today_dm)}</span></div>'
+            f'{"".join(_inbox_row(r, cfg, selected_id, now) for r in unseen_rows)}</div>'
+            if unseen_rows else ""
+        )
+        seen_sec = (
+            f'<div class="inbox-group" data-group="seen">'
+            f'<div class="inbox-group-head"><span>SEEN EARLIER (24H) · <span class="tnum" data-group-count="seen">{len(seen_rows)}</span></span>'
+            f'<span class="tnum">Last 24h</span></div>'
+            f'{"".join(_inbox_row(r, cfg, selected_id, now) for r in seen_rows)}</div>'
+            if seen_rows else ""
+        )
+        details = "".join(_inbox_detail(r, cfg, selected_id, now) for r in ordered)
+        content = f'<div class="inbox-split"><div class="inbox-list">{unseen_sec}{seen_sec}</div><div class="inbox-stage">{details}</div></div>'
+    else:
+        content = (
+            '<div class="empty-state">'
+            '<h2>All caught up for now</h2>'
+            '<p>No new jobs matched your digest score threshold in the last 24 hours.</p>'
+            '<div class="actions">'
+            f'{_btn("Fetch Jobs Now", "/api/fetch", {}, "btn-primary")}'
+            '<a class="btn-sec" href="/all">Browse All Jobs</a>'
+            '<a class="btn-ghost" href="/onboarding/2">Adjust Preferences</a>'
+            '</div></div>'
+        )
+
+    effective_nav = nav if nav is not None else {"unseen_digest": len(unseen_rows), "all_count": len(rows), "applied_count": 0}
+    return layout(title, f"{note}{_add_job_box()}{content}", token, current=title,
+                  sub=f"{len(rows)} jobs, {window_label}", nav=effective_nav, topbar=topbar)
 
 
 def _select(name, label, options, current):

@@ -498,3 +498,26 @@ def test_all_jobs_seen_filter(srv, conn):
     assert "FreshCo" in unseen_html and "SeenCo" not in unseen_html
     seen_html = get(srv, "/all?seen=seen").body
     assert "SeenCo" in seen_html and "FreshCo" not in seen_html
+
+
+def test_digest_split_inbox_groups_unseen_seen_and_fallback_selection(srv, conn):
+    j_unseen = _seed(conn, company="AlphaPay", title="Senior Go", posted_at=None)
+    db.set_rank(conn, j_unseen, 94, "Strong Go fit", "relocation", "confirmed", "Visa mentioned")
+    j_seen = _seed(conn, company="BetaCloud", title="Staff Dev")
+    db.set_rank(conn, j_seen, 80, "Good fit", "remote", "likely", "")
+    db.set_seen(conn, j_seen, True)
+
+    html = get(srv, "/?job=99999").body
+    assert "brand-word" in html and "offerbound" in html
+    assert "inbox-split" in html and 'data-group="unseen"' in html and 'data-group="seen"' in html
+    assert html.index("AlphaPay") < html.index("BetaCloud")
+    assert "Fetched " in html
+    assert f'data-job-panel="{j_unseen}"' in html and f'data-job-panel="{j_seen}"' in html
+    assert "data-mark-all-seen" in html and "data-theme-toggle" in html
+    assert "innerHTML" not in html
+
+    from datetime import datetime, timezone
+    from offerbound.web import pages
+    now = datetime(2026, 11, 26, 10, 0, tzinfo=timezone.utc).astimezone()
+    assert pages.format_stamp(now.isoformat(), now=now).startswith("Today · ")
+    assert pages.format_stamp("not-a-date", now=now) == ""
