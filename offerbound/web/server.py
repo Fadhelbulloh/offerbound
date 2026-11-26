@@ -71,12 +71,17 @@ _DAYS_HOURS = {"1": 24, "7": 168, "30": 720, "90": 2160, "all": None}
 def _filter_all(rows, qs):
     lane = (qs.get("lane") or "").strip()
     elig = (qs.get("eligibility") or "").strip().lower()
+    seen = (qs.get("seen") or "").strip().lower()
     q = (qs.get("q") or "").strip().lower()
     out = rows
     if lane:
         out = [r for r in out if (r["lane"] or "") == lane]
     if elig:
         out = [r for r in out if (r["eligibility"] or "").lower() == elig]
+    if seen == "unseen":
+        out = [r for r in out if not r["seen_at"]]
+    elif seen == "seen":
+        out = [r for r in out if r["seen_at"]]
     if q:
         out = [
             r for r in out
@@ -147,14 +152,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, "", extra={"Location": f"/onboarding/{step}"})
             rows = db.list_jobs(conn, since_hours=24, min_score=cfg["preferences"]["min_score"], statuses=("new",),
                                 exclude_ineligible=True)
-            shortlist_count = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'shortlist'").fetchone()[0]
-            first = "first=1" in url.query
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            qmap = parse_qs(url.query)
+            first = "first" in qmap and "1" in qmap["first"]
+            job_raw = (qmap.get("job") or [""])[0].strip()
+            selected_id = int(job_raw) if job_raw.isascii() and job_raw.isdigit() else None
             notice = "First fetch running in the background. This page will refresh automatically once ready." if first else ""
             poll_task = self.server.last_fetch_task if first else None
             return self._send(200, pages.digest(rows, "last 24h", cfg, TOKEN, notice=notice,
-                                                shortlist_count=shortlist_count, poll_task=poll_task))
+                                                shortlist_count=nav["shortlist_count"], poll_task=poll_task,
+                                                nav=nav, selected_id=selected_id))
         if path.startswith("/onboarding/"):
-            return self._send(200, onboarding.page(cfg, _step(path[12:]), TOKEN))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, onboarding.page(cfg, _step(path[12:]), TOKEN, nav=nav))
         if path == "/all":
             qs = {k: v[0] for k, v in parse_qs(url.query).items()}
             since = _DAYS_HOURS.get(qs.get("days", "30"), 720)
@@ -163,21 +173,26 @@ class Handler(BaseHTTPRequestHandler):
             ms_raw = (qs.get("min_score") or "").strip()
             min_score = min(100, int(ms_raw)) if ms_raw.isascii() and ms_raw.isdigit() else None
             rows = db.list_jobs(conn, since_hours=since, min_score=min_score, statuses=statuses, exclude_ineligible=False)
-            return self._send(200, pages.all_jobs(_filter_all(rows, qs), qs, cfg, TOKEN))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, pages.all_jobs(_filter_all(rows, qs), qs, cfg, TOKEN, nav=nav))
         if path == "/applied":
             rows = db.list_jobs(conn, since_hours=None, min_score=None, statuses=("applied", "screening", "offer"),
                                 exclude_ineligible=False)
             rows.sort(key=lambda r: r["applied_at"] or "", reverse=True)
-            return self._send(200, pages.applied(rows, cfg, TOKEN))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, pages.applied(rows, cfg, TOKEN, nav=nav))
         if path.startswith("/job/"):
             row = db.get_job(conn, _int(path[5:]))
             if row is None:
                 raise HttpError(404, "no such job")
-            return self._send(200, pages.job(row, cfg, TOKEN, _job_files(row["id"])))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, pages.job(row, cfg, TOKEN, _job_files(row["id"]), nav=nav))
         if path == "/settings":
-            return self._send(200, pages.settings(cfg, TOKEN))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, pages.settings(cfg, TOKEN, nav=nav))
         if path == "/sources":
-            return self._send(200, pages.sources(cfg, db.last_source_runs(conn), db.watches(conn), TOKEN))
+            nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._send(200, pages.sources(cfg, db.last_source_runs(conn), db.watches(conn), TOKEN, nav=nav))
         if path == "/api/tasks":
             return self._json(200, {"tasks": self.server.recent_tasks()})
         if path.startswith("/api/task/"):
@@ -224,11 +239,33 @@ class Handler(BaseHTTPRequestHandler):
             was_complete = config.first_incomplete_step(cfg) is None
             errors = onboarding.STEPS[n - 1][3](cfg, body)
             if errors:
-                return self._send(200, onboarding.page(cfg, n, TOKEN, body, errors))
+                nav = db.nav_summary(conn, cfg["preferences"]["min_score"])
+                return self._send(200, onboarding.page(cfg, n, TOKEN, body, errors, nav=nav))
             if n not in cfg["onboarding"]["done_steps"]:
                 cfg["onboarding"]["done_steps"].append(n)
             config.save(cfg)
             return self._send(302, "", extra={"Location": onboarding.next_url(cfg, n, was_complete)})
+        if path == "/api/seen":
+            jid = _int(body.get("id"))
+            seen = bool(body.get("seen", True))
+            try:
+                stamp = db.set_seen(conn, jid, seen)
+            except LookupError as exc:
+                raise HttpError(404, str(exc))
+            summary = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._json(200, {"ok": True, "id": jid, "seen": seen, "seen_at": stamp,
+                                    "unseen_digest": summary["unseen_digest"]})
+        if path == "/api/seen/all":
+            raw_ids = body.get("ids")
+            if raw_ids is not None:
+                if not isinstance(raw_ids, list):
+                    raise HttpError(400, "ids must be a list")
+                ids = [_int(x) for x in raw_ids]
+            else:
+                ids = None
+            updated = db.mark_all_seen(conn, ids)
+            summary = db.nav_summary(conn, cfg["preferences"]["min_score"])
+            return self._json(200, {"ok": True, "updated": updated, "unseen_digest": summary["unseen_digest"]})
         if path == "/api/status":
             jid = _int(body.get("id"))
             try:
@@ -316,6 +353,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _int(value):
+    if isinstance(value, bool):
+        raise HttpError(400, "invalid id")
     try:
         return int(value)
     except (TypeError, ValueError):

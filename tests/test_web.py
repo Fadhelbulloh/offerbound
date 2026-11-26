@@ -465,3 +465,36 @@ def test_settings_human_summary_aria_and_empty_states(srv, conn, cfg, ranked_job
     assert get(srv, "/all?min_score=%C2%B2").status == 200
     assert get(srv, "/all?min_score=99999999999999999999999999").status == 200
     assert "innerHTML" not in j_body
+
+
+def test_api_seen_and_mark_all_seen(srv, conn, ranked_job):
+    assert post(srv, "/api/seen", {"id": ranked_job, "seen": True}).status == 403
+    r = post(srv, "/api/seen", {"id": ranked_job, "seen": True}, token=srv[2])
+    body = json.loads(r.body)
+    assert r.status == 200 and body["ok"] is True and body["seen"] is True and body["seen_at"]
+    assert body["unseen_digest"] == 0
+    r2 = post(srv, "/api/seen", {"id": ranked_job, "seen": False}, token=srv[2])
+    body2 = json.loads(r2.body)
+    assert r2.status == 200 and body2["seen"] is False and body2["seen_at"] is None
+    assert body2["unseen_digest"] == 1
+    assert post(srv, "/api/seen", {"id": 999999, "seen": True}, token=srv[2]).status == 404
+    assert post(srv, "/api/seen", {"id": "abc", "seen": True}, token=srv[2]).status == 400
+
+    assert post(srv, "/api/seen/all", {}).status == 403
+    assert post(srv, "/api/seen/all", {"ids": ["bad"]}, token=srv[2]).status == 400
+    assert post(srv, "/api/seen/all", {"ids": "not-a-list"}, token=srv[2]).status == 400
+    r3 = post(srv, "/api/seen/all", {"ids": [ranked_job]}, token=srv[2])
+    body3 = json.loads(r3.body)
+    assert r3.status == 200 and body3["updated"] == 1 and body3["unseen_digest"] == 0
+
+
+def test_all_jobs_seen_filter(srv, conn):
+    j1 = _seed(conn, company="FreshCo", title="Go Dev")
+    db.set_rank(conn, j1, 88, "Fit", "remote", "confirmed", "")
+    j2 = _seed(conn, company="SeenCo", title="Py Dev")
+    db.set_rank(conn, j2, 82, "Fit", "remote", "confirmed", "")
+    db.set_seen(conn, j2, True)
+    unseen_html = get(srv, "/all?seen=unseen").body
+    assert "FreshCo" in unseen_html and "SeenCo" not in unseen_html
+    seen_html = get(srv, "/all?seen=seen").body
+    assert "SeenCo" in seen_html and "FreshCo" not in seen_html

@@ -429,7 +429,7 @@ def _add_job_box():
     )
 
 
-def digest(rows, window_label, cfg=None, token="", title="digest", notice="", shortlist_count=0, poll_task=None):
+def digest(rows, window_label, cfg=None, token="", title="digest", notice="", shortlist_count=0, poll_task=None, nav=None, selected_id=None):
     empty = (
         '<div class="empty-state">'
         '<p>No new jobs matched your digest score threshold in the last 24 hours.</p>'
@@ -468,7 +468,7 @@ def _page_href(qs, page_num):
     return "/all?" + urlencode(params)
 
 
-def all_jobs(rows, qs=None, cfg=None, token=""):
+def all_jobs(rows, qs=None, cfg=None, token="", nav=None):
     qs = qs or {}
     q = qs.get("q", "").strip()
     status = qs.get("status", "")
@@ -531,7 +531,7 @@ def all_jobs(rows, qs=None, cfg=None, token=""):
     return layout("all", f'<div class="workspace">{rail}{main_col}</div>', token, current="all", sub=heading)
 
 
-def applied(rows, cfg=None, token=""):
+def applied(rows, cfg=None, token="", nav=None):
     empty = (
         '<div class="empty-state">'
         '<p>No tracked applications yet. Mark any role as Applied from your Digest or All Jobs to track interviews and offers here.</p>'
@@ -548,7 +548,7 @@ def _file_label(url):
     return _FILE_LABELS.get(name, name)
 
 
-def job(row, cfg=None, token="", files=()):
+def job(row, cfg=None, token="", files=(), nav=None):
     notes = json.loads(row["notes"] or "[]")
     notes_html = "".join(f'<li><span class="meta">{local_time(n["at"])}</span> {_e(n["text"])}</li>' for n in notes)
     files_html = "".join(
@@ -591,7 +591,7 @@ def _country(x):
     return x.upper() if len(x) <= 3 else x.title()
 
 
-def settings(cfg, token=""):
+def settings(cfg, token="", nav=None):
     from . import onboarding
 
     done = set(cfg["onboarding"]["done_steps"])
@@ -678,7 +678,7 @@ def source_keys(cfg, name, mod, embedded=False):
             f'{inputs}<button type="submit">Save</button></form>')
 
 
-def sources(cfg, runs, watches, token=""):
+def sources(cfg, runs, watches, token="", nav=None):
     enabled = cfg["sources"].get("enabled", {})
     boards = "".join(
         f'<tr><td data-label="Source"><a href="{_a(m.HOME)}" target="_blank" rel="noopener">{_e(m.LABEL)}</a></td>'

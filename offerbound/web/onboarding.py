@@ -550,7 +550,7 @@ def next_url(cfg, n, was_complete):
     return "/?first=1" if n == last else "/settings" if was_complete else "/"
 
 
-def page(cfg, n, token, form=None, errors=()):
+def page(cfg, n, token, form=None, errors=(), nav=None):
     slug, title, render_step, _ = STEPS[n - 1]
     done = set(cfg["onboarding"]["done_steps"])
     incomplete = config.first_incomplete_step(cfg) is not None
