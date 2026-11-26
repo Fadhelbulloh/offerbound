@@ -148,7 +148,8 @@ def test_run_rejects_bad_input(conn, jid, capture_llm):
 
 
 def test_qa_html_is_complete_styled_sandbox_safe_document(conn, jid, capture_llm):
-    capture_llm.json_replies = [EST, {"answers": [{"n": 1, "answer": "SALARY"}]}]
+    bad_est = {"currency": "EUR", "low": 60000, "high": 70000, "period": "<img src=x onerror=1>"}
+    capture_llm.json_replies = [bad_est, {"answers": [{"n": 1, "answer": "SALARY"}]}]
     out = qa.run(conn, CFG, jid, "Expected salary?")
     html = out["path"].read_text(encoding="utf-8")
     assert html.startswith("<!DOCTYPE html>")
@@ -156,4 +157,5 @@ def test_qa_html_is_complete_styled_sandbox_safe_document(conn, jid, capture_llm
     assert "<style>" in html and "@media print" in html
     assert "overflow-wrap: anywhere" in html
     assert "<script" not in html.lower()
+    assert "<img src=x" not in html and "&lt;img src=x onerror=1&gt;" in html
 

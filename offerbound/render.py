@@ -18,12 +18,19 @@ def _import_weasyprint():
             return _cached_wp
         if _cached_err is not None:
             raise _cached_err
-        probe = subprocess.run(
-            [sys.executable, "-c", "import weasyprint"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        try:
+            probe = subprocess.run(
+                [sys.executable, "-c", "import weasyprint"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            _cached_err = OSError("weasyprint probe timed out")
+            raise _cached_err
+        except (subprocess.SubprocessError, OSError) as exc:
+            _cached_err = OSError(str(exc))
+            raise _cached_err
         if probe.returncode != 0:
             lines = [ln.strip() for ln in (probe.stderr or "").splitlines() if ln.strip()]
             msg = next((ln for ln in reversed(lines) if "Error:" in ln), lines[-1] if lines else "weasyprint unavailable")

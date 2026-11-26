@@ -46,33 +46,52 @@ _JS = """
 var meta=document.querySelector('meta[name=ob-token]');
 var tok=meta?meta.content:'';
 var bar=document.getElementById('live-status');
-function announce(html,kind){
+function announce(msg,kind,links){
   if(!bar)return;
   bar.className='status-bar'+(kind?' '+kind:'');
-  bar.innerHTML=html;
+  bar.textContent='';
+  var sp=document.createElement('span');
+  sp.textContent=msg;
+  bar.appendChild(sp);
+  if(links&&links.length){
+    var wrap=document.createElement('span');
+    links.forEach(function(item){
+      if(!item||!item.href)return;
+      var a=document.createElement('a');
+      a.href=item.href;
+      a.textContent=item.label;
+      if(item.blank){a.target='_blank';a.rel='noopener';}
+      wrap.appendChild(a);
+    });
+    bar.appendChild(wrap);
+  }
   bar.hidden=false;
 }
-function esc(s){var d=document.createElement('div');d.textContent=String(s||'');return d.innerHTML;}
+function outLink(u,label){
+  return (typeof u==='string'&&u.indexOf('/out/')===0)?{href:u,label:label,blank:true}:null;
+}
 function doneLinks(res,jobId){
-  var parts=['<span>Tailored documents ready:</span>'];
-  if(res&&res.cv)parts.push('<a href="'+esc(res.cv)+'" target="_blank" rel="noopener">Open CV</a>');
-  if(res&&res.cover)parts.push('<a href="'+esc(res.cover)+'" target="_blank" rel="noopener">Open Cover Letter</a>');
-  if(res&&res.path)parts.push('<a href="'+esc(res.path)+'" target="_blank" rel="noopener">Open Q&amp;A</a>');
-  if(jobId)parts.push('<a href="/job/'+encodeURIComponent(jobId)+'">View Job</a>');
-  return parts.join(' ');
+  var links=[];
+  if(res){
+    if(res.cv)links.push(outLink(res.cv,'Open CV'));
+    if(res.cover)links.push(outLink(res.cover,'Open Cover Letter'));
+    if(res.path)links.push(outLink(res.path,'Open Q&A'));
+  }
+  if(jobId)links.push({href:'/job/'+encodeURIComponent(jobId),label:'View Job',blank:false});
+  return links.filter(Boolean);
 }
 function poll(id,b,old,api,body){
   fetch('/api/task/'+id).then(function(r){return r.json()}).then(function(t){
     if(t.state==='done'){
       if(api==='/api/tailor'&&location.pathname.indexOf('/job/')!==0){
         if(b){b.disabled=false;b.textContent='Tailored ✓';}
-        announce(doneLinks(t.result,body&&body.id),'is-ok');
+        announce('Tailored documents ready:','is-ok',doneLinks(t.result,body&&body.id));
         return;
       }
       location.reload();
     }else if(t.state==='error'){
       if(b){b.disabled=false;b.textContent=old;}
-      announce('Action failed: '+esc(t.error||'unknown error'),'is-err');
+      announce('Action failed: '+String(t.error||'unknown error'),'is-err');
     }else{
       setTimeout(function(){poll(id,b,old,api,body)},1000);
     }
@@ -89,11 +108,11 @@ function call(api,body,b){
   .then(function(r){return r.json()}).then(function(j){
     if(j.error){
       if(b){b.disabled=false;b.textContent=old;}
-      announce('Could not complete action: '+esc(j.error),'is-err');
+      announce('Could not complete action: '+String(j.error),'is-err');
       return;
     }
     if(j.queued)return poll(j.task,b,old,api,body);
-    if(api==='/api/add'&&j.id){location.href='/job/'+j.id;return;}
+    if(api==='/api/add'&&j.id){location.href='/job/'+encodeURIComponent(j.id);return;}
     location.reload();
   }).catch(function(){
     if(b){b.disabled=false;b.textContent=old;}
@@ -108,7 +127,7 @@ document.addEventListener('click',function(e){
     if(u)u.value=p.dataset.presetUrl;
     if(m)m.value=p.dataset.presetModel||'';
     if(k&&p.dataset.presetKey&&!k.value)k.value=p.dataset.presetKey;
-    announce('Filled '+esc(p.textContent.replace(/^Use\\s+/,''))+' defaults. Add your API key and save.','is-ok');
+    announce('Filled '+p.textContent.replace(/^Use\\s+/,'')+' defaults. Add your API key and save.','is-ok');
     return;
   }
   var b=e.target.closest('button[data-api]');
@@ -125,7 +144,7 @@ document.addEventListener('change',function(e){
   fetch(c.dataset.api,{method:'POST',headers:{'Content-Type':'application/json','X-OB-Token':tok},body:JSON.stringify(body)})
   .then(function(r){return r.json()}).then(function(j){
     c.disabled=false;
-    if(j.error){c.checked=!c.checked;announce('Could not update source: '+esc(j.error),'is-err');return;}
+    if(j.error){c.checked=!c.checked;announce('Could not update source: '+String(j.error),'is-err');return;}
     announce('Saved source setting.','is-ok');
   }).catch(function(){
     c.disabled=false;c.checked=!c.checked;
@@ -142,12 +161,18 @@ document.addEventListener('submit',function(e){
 });
 var firstNotice=document.querySelector('[data-poll-task]');
 if(firstNotice&&firstNotice.dataset.pollTask){
-  (function waitFirst(tid){
-    fetch('/api/task/'+tid).then(function(r){return r.json()}).then(function(t){
+  (function waitFirst(tid,tries,errs){
+    if(tries>120||errs>3)return;
+    fetch('/api/task/'+encodeURIComponent(tid)).then(function(r){
+      if(!r.ok)throw new Error('status');
+      return r.json();
+    }).then(function(t){
       if(t.state==='done'||t.state==='error')location.href='/';
-      else setTimeout(function(){waitFirst(tid)},1500);
-    }).catch(function(){});
-  })(firstNotice.dataset.pollTask);
+      else if(t.state)setTimeout(function(){waitFirst(tid,tries+1,0)},1500);
+    }).catch(function(){
+      setTimeout(function(){waitFirst(tid,tries+1,errs+1)},2000);
+    });
+  })(firstNotice.dataset.pollTask,0,0);
 }
 var fd=document.querySelector('details.filter-disclosure');
 if(fd&&window.innerWidth<=860&&fd.dataset.hasFilters==='0')fd.removeAttribute('open');

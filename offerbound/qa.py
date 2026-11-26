@@ -141,7 +141,7 @@ def render(job, questions, answers, est, email):
     md = "# %s\n\n%s · %s\n\n" % (e(job["title"]), e(job["company"]), e(job["location"] or "unspecified"))
     if est:
         md += "> salary: model estimate, not from the posting. %s %s to %s per %s\n\n" % (
-            e(est["currency"]), format(est["low"], ","), format(est["high"], ","), _PERIOD.get(est["period"], est["period"]))
+            e(est["currency"]), format(est["low"], ","), format(est["high"], ","), e(_PERIOD.get(est["period"], est["period"])))
     for i, (q, a) in enumerate(zip(questions, answers), 1):
         md += "## %d. %s\n\n%s\n\n" % (i, e(q), e(a))
     if email:

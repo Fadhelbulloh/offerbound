@@ -83,3 +83,18 @@ def test_pdf_available_repeated_real_calls_never_crash():
     assert len(results) == 4
     assert len(set(results)) == 1
 
+
+def test_pdf_available_handles_probe_timeout(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(render, "_cached_wp", None)
+    monkeypatch.setattr(render, "_cached_err", None)
+
+    def timeout(*a, **kw):
+        raise subprocess.TimeoutExpired(cmd="python", timeout=15)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    ok, reason = render.pdf_available()
+    assert ok is False and "timed out" in reason
+
+

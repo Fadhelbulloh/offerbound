@@ -78,7 +78,8 @@ def ranked_job(conn):
 
 
 def test_bad_host_403(srv):
-    assert get(srv, "/", headers={"Host": "evil.com"}).status == 403
+    r = get(srv, "/", headers={"Host": "evil.com"})
+    assert r.status == 403 and server.TOKEN not in r.body
 
 
 def test_post_without_token_403(srv):
@@ -293,5 +294,10 @@ def test_settings_human_summary_aria_and_empty_states(srv, conn, cfg, ranked_job
     assert "&quot;status&quot;: &quot;shortlist&quot;" in j_body
     assert "&quot;status&quot;: &quot;new&quot;" in j_body
     assert "Move to New" in j_body and "Shortlist" in j_body
+
+    # Superscript/huge min_score on /all never 500s
+    assert get(srv, "/all?min_score=%C2%B2").status == 200
+    assert get(srv, "/all?min_score=99999999999999999999999999").status == 200
+    assert "innerHTML" not in j_body
 
 

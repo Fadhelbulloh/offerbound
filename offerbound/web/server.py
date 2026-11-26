@@ -116,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         except HttpError as exc:
             if api:
                 self._json(exc.status, {"error": str(exc)})
+            elif exc.status == 403:
+                self._send(403, "forbidden", "text/plain; charset=utf-8")
             else:
                 self._send(exc.status, pages.layout(str(exc.status), f"<p>{exc}</p>", TOKEN))
         except Exception as exc:
@@ -156,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             st = qs.get("status", "")
             statuses = (st,) if st in db.STATUSES else None
             ms_raw = (qs.get("min_score") or "").strip()
-            min_score = int(ms_raw) if ms_raw.isdigit() else None
+            min_score = min(100, int(ms_raw)) if ms_raw.isascii() and ms_raw.isdigit() else None
             rows = db.list_jobs(conn, since_hours=since, min_score=min_score, statuses=statuses, exclude_ineligible=False)
             return self._send(200, pages.all_jobs(_filter_all(rows, qs), qs, cfg, TOKEN))
         if path == "/applied":
