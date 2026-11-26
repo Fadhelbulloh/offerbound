@@ -50,8 +50,12 @@ def _job_files(job_id):
 
 
 def _safe_child(base, rel):
-    target = (base / unquote(rel)).resolve()
-    if ".." in Path(unquote(rel)).parts or not target.is_relative_to(base.resolve()) or not target.is_file():
+    try:
+        target = (base / unquote(rel)).resolve()
+        ok = ".." not in Path(unquote(rel)).parts and target.is_relative_to(base.resolve()) and target.is_file()
+    except (ValueError, OSError):
+        ok = False
+    if not ok:
         raise HttpError(404, "not found")
     return target
 
@@ -68,6 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -149,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
         if not secrets.compare_digest(self.headers.get("X-OB-Token", ""), TOKEN):
             raise HttpError(403, "forbidden")
         path = urlparse(self.path).path
-        length = int(self.headers.get("Content-Length") or 0)
+        length = _int(self.headers.get("Content-Length") or 0)
         if length > 1_000_000:
             raise HttpError(413, "body too large")
         try:

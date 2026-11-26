@@ -94,6 +94,7 @@ def test_post_with_token_sets_status(srv, conn, ranked_job):
 def test_out_traversal_rejected(srv):
     assert get(srv, "/out/../config.json").status in (400, 404)
     assert get(srv, "/out/%2e%2e/config.json").status in (400, 404)
+    assert get(srv, "/out/%00x").status == 404
 
 
 def test_digest_shows_attribution(srv, ranked_job):
