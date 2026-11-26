@@ -34,6 +34,9 @@ def build_prompt(job, cv_text, profile, prefs):
         "candidate cv:\n" + cv_text[:_MAX_CV]
         + "\n\ncandidate lives in: " + (profile.get("location_country") or "not stated")
         + "\npreferred roles: " + (", ".join(prefs.get("roles") or ()) or "any")
+        + "\ntarget countries: " + (", ".join(prefs.get("countries") or ()) or "any")
+        + "\nlanes: " + (", ".join(prefs.get("lanes") or ()) or "any")
+        + "\nkeywords: " + (", ".join(prefs.get("keywords") or ()) or "any")
         + "\n\njob\ncompany: " + (job["company"] or "unknown")
         + "\ntitle: " + (job["title"] or "unknown")
         + "\nlocation: " + (job["location"] or "unspecified")

@@ -107,3 +107,11 @@ def test_rank_pending_handles_parse_error(conn, monkeypatch):
     monkeypatch.setattr(llm, "complete_json", lambda *a, **k: {"reason": "no score"})
     assert rank.rank_pending(conn, _cfg()) == 0
     assert "score" in db.get_job(conn, row["id"])["rank_error"]
+
+def test_prompt_includes_preferences(conn):
+    prefs = {**PREFS, "countries": ["Netherlands", "Germany"], "lanes": ["remote"], "keywords": ["go", "kafka"]}
+    text = rank.build_prompt(_row(conn), "cv", P, prefs)
+    assert "target countries: Netherlands, Germany" in text
+    assert "lanes: remote" in text and "keywords: go, kafka" in text
+    empty = rank.build_prompt(_row(conn), "cv", P, {**PREFS, "countries": [], "lanes": [], "keywords": []})
+    assert "target countries: any" in empty and "lanes: any" in empty and "keywords: any" in empty
