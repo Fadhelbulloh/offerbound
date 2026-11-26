@@ -391,7 +391,10 @@ def test_design_doc_and_favicon_and_css_tokens(srv):
         assert hex_tok in design, hex_tok
 
     fav = get(srv, "/favicon.ico")
-    assert fav.status in (200, 204)
+    assert fav.status == 200 and "<svg" in fav.body
+    svg = get(srv, "/static/favicon.svg")
+    assert svg.status == 200 and "<svg" in svg.body
+    assert 'rel="icon"' in get(srv, "/").body
 
     css = get(srv, "/static/style.css").body
     assert "prefers-reduced-motion: reduce" in css

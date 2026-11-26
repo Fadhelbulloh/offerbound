@@ -20,7 +20,8 @@ from . import onboarding, pages
 
 TOKEN = secrets.token_urlsafe(16)
 _TYPES = {".pdf": "application/pdf", ".html": "text/html; charset=utf-8", ".md": "text/markdown; charset=utf-8",
-          ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+          ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+          ".svg": "image/svg+xml"}
 _STATIC = resources.files(__package__) / "static"
 
 
@@ -205,7 +206,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"),
                               extra={"Content-Security-Policy": "sandbox"})
         if path == "/favicon.ico":
-            return self._send(204, "", "image/x-icon")
+            target = _safe_child(Path(str(_STATIC)), "favicon.svg")
+            return self._send(200, target.read_bytes(), "image/svg+xml")
         if path.startswith("/static/"):
             target = _safe_child(Path(str(_STATIC)), path[8:])
             return self._send(200, target.read_bytes(), _TYPES.get(target.suffix, "application/octet-stream"))

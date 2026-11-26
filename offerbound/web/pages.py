@@ -605,6 +605,7 @@ def layout(title, body, token, current="", sub="", onboarding_mode=False, nav=No
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="theme-color" content="#f4f5f7">'
         f'<meta name="ob-token" content="{_a(token)}"><title>offerbound · {_e(title)}</title>'
+        '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">'
         f'{_THEME_INIT}{_FONTS_LINK}'
         '<link rel="stylesheet" href="/static/style.css"></head><body>'
         '<a class="skip-link" href="#main-content">Skip to content</a>'
