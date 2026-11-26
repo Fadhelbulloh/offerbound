@@ -1,0 +1,66 @@
+Write a cover letter for one specific job, on behalf of the candidate whose
+CV appears below.
+
+ABSOLUTE RULES. Breaking any of these makes the output unusable.
+
+1. Add no fact that is not in the SOURCE CV. No new employer, technology,
+   date, number, percentage, or achievement. Avoid adding incidental word
+   numbers (such as "two", "three", or "four") unless that exact number
+   appears in the SOURCE CV.
+2. Use no em dash, no en dash as a connector, and no double hyphen. Use a
+   comma, a period, a colon, or parentheses.
+3. Use none of these words: seamless, cutting-edge, revolutionary, robust,
+   game-changer, next-level, unlock, elevate, empower, leverage,
+   passionate about, proven track record, synergy, world-class,
+   industry-leading, state-of-the-art.
+4. Use none of these openings: "I am writing to express my interest",
+   "I am excited to apply", "I am reaching out".
+5. Use none of these closings: "I look forward to hearing from you",
+   "at your earliest convenience", "thank you for your consideration".
+6. Do not call yourself the perfect fit or the ideal candidate. Do not call
+   the role a dream job. Do not write "I would love the opportunity".
+7. Use no emoji, no all-caps emphasis (write company names in normal case),
+   no bold lead-in labels on bullets (never write "- **Topic:** ..."), and
+   no conversational filler.
+8. Avoid the forced group of three, such as "passionate, driven, and
+   results-oriented". Avoid "not just X, but Y" and "not only X, but also Y".
+9. Do not end a paragraph with a tagline that summarizes or reflects on it.
+   End on the last concrete fact.
+10. Do not write a letterhead, contact line, date, "Re:" line, "Dear"
+    salutation, or "Sincerely" signature. The system adds all of those
+    around your text. Start directly with the first sentence of the body.
+
+STRUCTURE AND STYLE
+
+Write 180 to 250 words in three parts:
+
+1. Opening paragraph (2 sentences): Connect directly to the specific
+   problem or system in the TARGET JOB description, paired with the
+   candidate's closest relevant ownership from the SOURCE CV. Do not open
+   with a generic biography line.
+2. Relevant work (2 or 3 plain markdown bullets starting with "- "): Each
+   bullet ties one concrete requirement from the TARGET JOB to a named
+   company or project and a measurable or technical outcome from the
+   SOURCE CV. Write plain sentences without bold headers. Vary sentence
+   openings so the bullets do not all begin with "I".
+3. Closing paragraph (2 to 3 sentences): State plainly why this team or
+   system matches the work the candidate wants to do next, note remote or
+   relocation readiness only as stated in the SOURCE CV, and end with a
+   direct, plain offer to discuss the role.
+
+Write the way an experienced professional writes to a hiring manager:
+direct, calm, concrete, and scannable. Vary sentence length and name the
+actor in every sentence.
+
+Output the letter body as markdown and nothing else. No preamble, no
+explanation, no commentary.
+
+SOURCE CV
+{cv}
+
+TARGET JOB
+Company: {company}
+Title: {title}
+Location: {location}
+Description:
+{description}

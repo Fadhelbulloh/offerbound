@@ -1,0 +1,46 @@
+from offerbound import render
+
+def _raise(exc):
+    def f():
+        raise exc
+    return f
+
+def test_pdf_fallback_on_oserror(monkeypatch, tmp_path):
+    monkeypatch.setattr(render, "_import_weasyprint", lambda: (_ for _ in ()).throw(OSError("pango")))
+    assert render.to_file("# Hi", tmp_path / "cv", "cv").suffix == ".html"
+
+def test_pdf_available_reports_reason(monkeypatch):
+    monkeypatch.setattr(render, "_import_weasyprint", _raise(ImportError("no weasyprint")))
+    assert render.pdf_available() == (False, "no weasyprint")
+    monkeypatch.setattr(render, "_import_weasyprint", _raise(OSError("cannot load library 'libpango-1.0-0'")))
+    ok, reason = render.pdf_available()
+    assert not ok and "libpango" in reason
+
+def test_html_has_body_and_css(monkeypatch, tmp_path):
+    monkeypatch.setattr(render, "_import_weasyprint", _raise(ImportError("x")))
+    out = render.to_file("# Hi\n\n- one", tmp_path / "cover", "cover")
+    html = out.read_text()
+    assert out.name == "cover.html"
+    assert "<h1>Hi</h1>" in html and "<li>one</li>" in html
+    assert "<style>" in html and "@page" in html
+    assert 'class="cover"' in html
+
+def test_pdf_when_weasyprint_works(monkeypatch, tmp_path):
+    written = {}
+
+    class HTML:
+        def __init__(self, string):
+            written["html"] = string
+
+        def write_pdf(self, path):
+            written["path"] = path
+            open(path, "wb").write(b"%PDF")
+
+    class WP:
+        pass
+
+    WP.HTML = HTML
+    monkeypatch.setattr(render, "_import_weasyprint", lambda: WP)
+    out = render.to_file("# Hi", tmp_path / "cv", "cv")
+    assert out.suffix == ".pdf" and out.read_bytes() == b"%PDF"
+    assert "<h1>Hi</h1>" in written["html"]
