@@ -129,7 +129,7 @@ def test_md_upload_multipart(srv):
 
 def test_step2_preferences(srv):
     r = post_form(srv, "/onboarding/2", {"countries": "DE, NL", "lane_remote": "on", "roles": "backend",
-                                         "keywords": "go", "min_score": "70"})
+                                         "keywords": "go", "min_score": "70", "daily_fetch": "07:00"})
     assert r.status == 302
     p = config.load()["preferences"]
     assert p == {"countries": ["DE", "NL"], "lanes": ["remote"], "roles": ["backend"], "keywords": ["go"], "min_score": 70}
@@ -222,3 +222,13 @@ def test_step6_test_without_telegram_module(srv, monkeypatch):
 def test_negative_content_length_400(srv):
     r = _post_raw(srv, "/onboarding/2", b"", "application/x-www-form-urlencoded", {"Content-Length": "-1"})
     assert r.status == 400
+
+def test_step2_daily_fetch_time(srv):
+    base = {"countries": "", "roles": "", "keywords": "", "min_score": "70"}
+    r = post_form(srv, "/onboarding/2", {**base, "daily_fetch": "08:30"})
+    assert r.status == 302 and config.load()["schedule"]["daily_fetch"] == "08:30"
+    for bad in ("8:30", "25:00", "07:60", "abc"):
+        r = post_form(srv, "/onboarding/2", {**base, "daily_fetch": bad})
+        assert r.status == 200 and "Daily fetch time must be HH:MM" in r.body
+    assert config.load()["schedule"]["daily_fetch"] == "08:30"
+    assert 'name="daily_fetch"' in get(srv, "/onboarding/2").body

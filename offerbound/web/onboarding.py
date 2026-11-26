@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import datetime
 
 from .. import config, db, llm, paths, pipeline, render, sources, watch
@@ -115,6 +116,7 @@ def prefs_render(cfg, form):
         + _inp("roles", "Roles (comma separated)", v("roles", ", ".join(p["roles"])))
         + _inp("keywords", "Keywords (comma separated)", v("keywords", ", ".join(p["keywords"])))
         + _inp("min_score", "Minimum digest score (0-100)", v("min_score", p["min_score"]), "number")
+        + _inp("daily_fetch", "Daily fetch time (HH:MM, local)", v("daily_fetch", cfg["schedule"]["daily_fetch"]))
     )
 
 
@@ -122,6 +124,11 @@ def prefs_save(cfg, form):
     score = (form.get("min_score") or "").strip()
     if not score.isdigit() or int(score) > 100:
         return ["Minimum score must be 0-100."]
+    at = (form.get("daily_fetch") or "").strip()
+    m = re.fullmatch(r"(\d{2}):(\d{2})", at)
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        return ["Daily fetch time must be HH:MM"]
+    cfg["schedule"]["daily_fetch"] = at
     cfg["preferences"].update(countries=_csv(form.get("countries")), lanes=[k for k, _ in _LANES if f"lane_{k}" in form],
                               roles=_csv(form.get("roles")), keywords=_csv(form.get("keywords")), min_score=int(score))
     return []
